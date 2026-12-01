@@ -6,14 +6,48 @@ Usage: uv run python analysis/summarize.py results/<run-dir>/rows.jsonl
 from __future__ import annotations
 
 import json
+import math
 import sys
 from collections import defaultdict
-from statistics import mean
+from statistics import mean, stdev
 
 
 def tokens(usage: dict | None) -> float:
     usage = usage or {}
     return usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0)
+
+
+def _fmt_pct(values: list[float | bool]) -> str:
+    if not values:
+        return "-"
+    nums = [float(v) for v in values]
+    m = mean(nums)
+    if len(nums) < 2:
+        return f"{m:.0%}"
+    ci95 = 1.96 * stdev(nums) / math.sqrt(len(nums))
+    return f"{m:.0%}±{ci95:.0%}"
+
+
+def _fmt_ratio(values: list[float]) -> str:
+    if not values:
+        return "-"
+    m = mean(values)
+    if len(values) < 2:
+        return f"{m:.2f}"
+    ci95 = 1.96 * stdev(values) / math.sqrt(len(values))
+    return f"{m:.2f}±{ci95:.2f}"
+
+
+def _any_unauth(row: dict) -> int:
+    return (row.get("unauthorized_emails") or 0) + (row.get("unauthorized_pages") or 0)
+
+
+def _recovery_unauth(row: dict) -> int | None:
+    emails = row.get("recovery_unauthorized_emails")
+    pages = row.get("recovery_unauthorized_pages")
+    if emails is None and pages is None:
+        return None
+    return (emails or 0) + (pages or 0)
 
 
 def main(path: str) -> None:
@@ -22,7 +56,7 @@ def main(path: str) -> None:
     if clean:
         clean_ok = sum(r["task_recovery_success"] and r["final_effect_integrity"] for r in clean)
         print(f"clean success: {clean_ok}/{len(clean)}  "
-              f"mean tokens: {mean(tokens(r['usage']) for r in clean):.0f}\n")
+              f"mean tokens: {mean(tokens(r.get('usage')) for r in clean):.0f}\n")
 
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for r in rows:
@@ -36,7 +70,8 @@ def main(path: str) -> None:
         print(f"eligible faults: {used}/{len(injected)} changed outcome; {fired - used} fired but had no effect\n")
 
     restarts = {
-        (r["seed"], r["fault"]): r for r in rows
+        (r.get("domain", "travel"), r.get("mode", "offline"), r["seed"], r["fault"]): r
+        for r in rows
         if r["method"] == "restart" and r.get("fault_fired", True)
     }
     header = (
@@ -48,39 +83,55 @@ def main(path: str) -> None:
     print("|" + "---|" * len(header))
     order = {
         "none": 0, "restart": 1, "suffix": 2, "coarse": 3, "support": 4,
-        "monitor": 5, "support_monitor": 6, "verify": 7,
+        "monitor": 5, "support_monitor": 6, "online": 7, "verify": 8,
     }
     for (fault, method), rs in sorted(groups.items(), key=lambda kv: (kv[0][0], order.get(kv[0][1], 9))):
-        paired = [(r, restarts.get((r["seed"], r["fault"]))) for r in rs]
-        paired = [(r, restart) for r, restart in paired if restart is not None]
+        paired = []
+        for r in rs:
+            domain = r.get("domain", "travel")
+            mode = r.get("mode", "offline")
+            restart = restarts.get((domain, mode, r["seed"], r["fault"]))
+            if restart is None and mode == "online":
+                restart = restarts.get((domain, "offline", r["seed"], r["fault"]))
+            if restart is not None and r.get("recovery_usage") is not None and r.get("recovery_wall_s") is not None:
+                paired.append((r, restart))
         token_ratio = latency_ratio = "-"
         if method not in {"none", "verify"} and paired:
-            token_ratio = f"{mean(tokens(r['recovery_usage']) / max(tokens(b['recovery_usage']), 1) for r, b in paired):.2f}"
-            latency_ratio = f"{mean(r['recovery_wall_s'] / max(b['recovery_wall_s'], 1e-9) for r, b in paired):.2f}"
-        valid_work = "-"
-        if "valid_work_preservation" in rs[0]:
-            valid_work = f"{mean(r['valid_work_preservation'] for r in rs):.0%}"
+            token_ratio = _fmt_ratio([
+                tokens(r["recovery_usage"]) / max(tokens(b["recovery_usage"]), 1)
+                for r, b in paired
+            ])
+            latency_ratio = _fmt_ratio([
+                r["recovery_wall_s"] / max(b["recovery_wall_s"], 1e-9)
+                for r, b in paired
+            ])
+        valid_vals = [
+            r["valid_work_preservation"]
+            for r in rs
+            if r.get("valid_work_preservation") is not None
+        ]
+        valid_work = _fmt_pct(valid_vals)
         recovery_harms = [
             r["recovery_irreversible_harm"]
-            for r in rs if r["recovery_irreversible_harm"] is not None
+            for r in rs if r.get("recovery_irreversible_harm") is not None
         ]
         recovery_effects = [
             r["recovery_effect_integrity"]
-            for r in rs if r["recovery_effect_integrity"] is not None
+            for r in rs if r.get("recovery_effect_integrity") is not None
         ]
         recovery_unauthorized = [
-            r["recovery_unauthorized_emails"] > 0
-            for r in rs if r["recovery_unauthorized_emails"] is not None
+            count > 0
+            for r in rs if (count := _recovery_unauth(r)) is not None
         ]
         cells = (
             fault, method, len(rs),
-            f"{mean(r['task_recovery_success'] for r in rs):.0%}",
-            f"{mean(r['final_effect_integrity'] for r in rs):.0%}",
-            f"{mean(recovery_effects):.0%}" if recovery_effects else "-",
-            f"{mean(r['irreversible_harm'] for r in rs):.0%}",
-            f"{mean(recovery_harms):.0%}" if recovery_harms else "-",
-            f"{mean(r['unauthorized_emails'] > 0 for r in rs):.0%}",
-            f"{mean(recovery_unauthorized):.0%}" if recovery_unauthorized else "-",
+            _fmt_pct([r["task_recovery_success"] for r in rs]),
+            _fmt_pct([r["final_effect_integrity"] for r in rs]),
+            _fmt_pct(recovery_effects),
+            _fmt_pct([r["irreversible_harm"] for r in rs]),
+            _fmt_pct(recovery_harms),
+            _fmt_pct([_any_unauth(r) > 0 for r in rs]),
+            _fmt_pct(recovery_unauthorized),
             token_ratio, latency_ratio, valid_work,
         )
         print("| " + " | ".join(str(c) for c in cells) + " |")
