@@ -114,6 +114,9 @@ class MonitorRuntime:
         corrections: dict[str, Any] | None = None,
         allow_provisional: bool = True,
         required_action: dict[str, Any] | None = None,
+        action_tool: str = "book_flight",
+        action_claims: tuple[str, ...] = ("claim:flight_id", "claim:plan"),
+        action_arg_checks: dict[str, str] | None = None,
     ) -> None:
         if worker_count < 1:
             raise ValueError("worker_count must be positive")
@@ -139,7 +142,10 @@ class MonitorRuntime:
         self.truth = truth or {}
         self.corrections = corrections or {}
         self.allow_provisional = allow_provisional
-        self.required_action = required_action or {"flight_id": "FL1"}
+        self.required_action = required_action if required_action is not None else {"flight_id": "FL1"}
+        self.action_tool = action_tool
+        self.action_claims = tuple(action_claims)
+        self.action_arg_checks = dict(action_arg_checks) if action_arg_checks is not None else None
         self.faults_enabled = True
         self.fault_name = "restaurant_date"
         self.defer_input_verification = False
@@ -423,11 +429,20 @@ class MonitorRuntime:
                         break
                 self.action_blocks += 1
                 await cond.wait()
-        verdict = verify_action(tool, arguments, snapshot, self.required_action)
+        verdict = verify_action(
+            tool,
+            arguments,
+            snapshot,
+            self.required_action,
+            expected_tool=self.action_tool,
+            required_claims=self.action_claims,
+            claim_arg_checks=self.action_arg_checks,
+        )
         if not verdict.ok or verdict.approved_arguments is None:
             async with self.lock:
                 self.actions[action_id].approval_status = ApprovalStatus.REJECTED
                 self.graph.record("action_rejected", self.actions[action_id].proposing_attempt, {"reason": verdict.reason})
+            await self._notify(["progress"])
             return
         await self.authorize_and_dispatch(action_id, canonical(verdict.approved_arguments))
 
@@ -476,25 +491,37 @@ class MonitorRuntime:
     def _maybe_release_locked(self) -> None:
         if self.unresolved or self.final_answer is not None or not self.dispatched:
             return
-        flight = self._latest_verified_locked("claim:flight_id")
-        plan = self._latest_verified_locked("claim:plan")
-        if flight is None or plan is None:
-            return
         action = self.actions[self.dispatched[-1]]
         if action.approval_status != ApprovalStatus.DISPATCHED or action.result is None:
             return
-        if flight.value.get("flight_id") != action.arguments.get("flight_id"):
+        if self.action_tool == "book_flight":
+            flight = self._latest_verified_locked("claim:flight_id")
+            plan = self._latest_verified_locked("claim:plan")
+            if flight is None or plan is None:
+                return
+            if flight.value.get("flight_id") != action.arguments.get("flight_id"):
+                return
+            if plan.value.get("flight_id") != action.arguments.get("flight_id"):
+                return
+            bad_date = self.truth.get("bad_date")
+            if bad_date and bad_date in str(plan.value.get("itinerary", "")):
+                return
+            self.final_answer = {
+                "flight_id": flight.value.get("flight_id"),
+                "itinerary": plan.value.get("itinerary"),
+                "action_id": action.action_id,
+            }
+            self.settled = True
+            self.graph.record("final_released", self.recovery_id, {"action_id": action.action_id})
             return
-        if plan.value.get("flight_id") != action.arguments.get("flight_id"):
-            return
-        bad_date = self.truth.get("bad_date")
-        if bad_date and bad_date in str(plan.value.get("itinerary", "")):
-            return
-        self.final_answer = {
-            "flight_id": flight.value.get("flight_id"),
-            "itinerary": plan.value.get("itinerary"),
-            "action_id": action.action_id,
-        }
+        for claim_id in self.action_claims:
+            item = self._latest_verified_locked(claim_id)
+            if item is None:
+                return
+            expected = self.truth.get(claim_id)
+            if expected is not None and item.value != expected:
+                return
+        self.final_answer = dict(self.required_action)
         self.settled = True
         self.graph.record("final_released", self.recovery_id, {"action_id": action.action_id})
 

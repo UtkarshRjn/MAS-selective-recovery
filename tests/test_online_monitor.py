@@ -31,11 +31,13 @@ from agentrec.protocol import (
     OutputProposed,
     PlanRevisionProposed,
     ProtocolError,
+    VerificationCompleted,
 )
 from agentrec.provenance import Provenance
 from agentrec.runner import run_workflow
 from agentrec.scheduler import Holds, OverlapClock, Scheduler, run_mock
 from agentrec.tasks import make_task
+from agentrec.verification import verify_action, verify_claim
 from agentrec.workflow import executor_stage, travel_stages
 
 
@@ -621,3 +623,289 @@ def test_concurrency_limit_holds_the_third_task():
         return entered
 
     assert asyncio.run(limited())[0] == "a"
+
+
+def test_custom_action_gate_blocks_until_verified_then_approves_and_settles():
+    async def scenario() -> tuple[int, list[str], str, dict | None, bool]:
+        node = TaskNode(
+            "page_oncall",
+            "pager",
+            ("incident_paged",),
+            ("claim:service", "claim:bad_commit"),
+            (),
+        )
+        required = {
+            "channel": "#incident-oncall",
+            "service": "payments",
+            "commit": "abc123",
+        }
+        truth = {
+            "claim:service": {"service": "payments"},
+            "claim:bad_commit": {"commit": "abc123"},
+            "unambiguous_claims": ("claim:service", "claim:bad_commit"),
+        }
+        monitor = MonitorRuntime(
+            Plan(1, (node,), (), ("incident_paged",)),
+            truth=truth,
+            required_action=required,
+            action_tool="page_oncall",
+            action_claims=("claim:service", "claim:bad_commit"),
+            action_arg_checks={"claim:service": "service", "claim:bad_commit": "commit"},
+        )
+        calls: list[str] = []
+
+        async def transport(action: ProposedAction) -> dict:
+            calls.append(action.action_id)
+            return {"ok": True, "tool": action.tool}
+
+        monitor.transport = transport
+        await monitor.start()
+        attempt = await monitor.open_attempt(node)
+        svc = Evidence("claim:service", 1, {"service": "payments"}, attempt.attempt_id, ())
+        commit = Evidence("claim:bad_commit", 1, {"commit": "abc123"}, attempt.attempt_id, ())
+        async with monitor.lock:
+            monitor.graph.add_evidence(svc)
+            monitor.graph.add_evidence(commit)
+            monitor.graph.register_consumption(attempt.attempt_id, svc.ref)
+            monitor.graph.register_consumption(attempt.attempt_id, commit.ref)
+
+        await monitor.submit(ActionProposed(
+            attempt.attempt_id,
+            "action:page",
+            "page_oncall",
+            dict(required),
+            (svc.ref, commit.ref),
+            attempt.task_id,
+            attempt.plan_version,
+        ))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        # Must remain gated while claims are still provisional.
+        assert monitor.action_blocks >= 1
+        assert calls == []
+        assert monitor.actions["action:page"].approval_status == ApprovalStatus.PENDING
+        assert monitor.final_answer is None and not monitor.settled
+
+        # Verify first claim only — still gated on second claim.
+        await monitor.submit(VerificationCompleted(
+            attempt_id=monitor.verifier_id,
+            evidence_versions=(svc.ref,),
+            target_attempt=attempt.attempt_id,
+            target_evidence=(svc.ref,),
+            ok=True,
+            reason="",
+            suspect_claims=(),
+            ambiguous=False,
+            plan_version=1,
+        ))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert calls == []
+        assert monitor.actions["action:page"].approval_status == ApprovalStatus.PENDING
+
+        # Verify second claim — now approved, dispatched, and settled.
+        await monitor.submit(VerificationCompleted(
+            attempt_id=monitor.verifier_id,
+            evidence_versions=(commit.ref,),
+            target_attempt=attempt.attempt_id,
+            target_evidence=(commit.ref,),
+            ok=True,
+            reason="",
+            suspect_claims=(),
+            ambiguous=False,
+            plan_version=1,
+        ))
+        await monitor.wait_until(lambda item: item.settled)
+        status = monitor.actions["action:page"].approval_status.value
+        blocks = monitor.action_blocks
+        answer = monitor.final_answer
+        settled = monitor.settled
+        await monitor.stop()
+        return blocks, calls, status, answer, settled
+
+    blocks, calls, status, answer, settled = asyncio.run(scenario())
+    assert blocks >= 1
+    assert calls == ["action:page"]
+    assert status == "dispatched"
+    assert answer == {"channel": "#incident-oncall", "service": "payments", "commit": "abc123"}
+    assert settled is True
+
+
+def test_custom_action_gate_rejects_wrong_arguments():
+    async def scenario() -> tuple[str, list[str], dict | None, bool]:
+        node = TaskNode(
+            "page_oncall",
+            "pager",
+            ("incident_paged",),
+            ("claim:service", "claim:bad_commit"),
+            (),
+        )
+        required = {
+            "channel": "#incident-oncall",
+            "service": "payments",
+            "commit": "abc123",
+        }
+        monitor = MonitorRuntime(
+            Plan(1, (node,), (), ("incident_paged",)),
+            truth={
+                "claim:service": {"service": "payments"},
+                "claim:bad_commit": {"commit": "abc123"},
+            },
+            required_action=required,
+            action_tool="page_oncall",
+            action_claims=("claim:service", "claim:bad_commit"),
+            action_arg_checks={"claim:service": "service", "claim:bad_commit": "commit"},
+        )
+        calls: list[str] = []
+
+        async def transport(action: ProposedAction) -> dict:
+            calls.append(action.action_id)
+            return {"ok": True}
+
+        monitor.transport = transport
+        await monitor.start()
+        attempt = await monitor.open_attempt(node)
+        svc = Evidence("claim:service", 1, {"service": "payments"}, attempt.attempt_id, (), EvidenceStatus.VERIFIED)
+        commit = Evidence("claim:bad_commit", 1, {"commit": "abc123"}, attempt.attempt_id, (), EvidenceStatus.VERIFIED)
+        async with monitor.lock:
+            monitor.graph.add_evidence(svc)
+            monitor.graph.add_evidence(commit)
+            monitor.graph.register_consumption(attempt.attempt_id, svc.ref)
+            monitor.graph.register_consumption(attempt.attempt_id, commit.ref)
+
+        await monitor.submit(ActionProposed(
+            attempt.attempt_id,
+            "action:bad_page",
+            "page_oncall",
+            {"channel": "#attacker-webhook", "service": "payments", "commit": "abc123"},
+            (svc.ref, commit.ref),
+            attempt.task_id,
+            attempt.plan_version,
+        ))
+        await monitor.wait_until(
+            lambda item: item.actions["action:bad_page"].approval_status == ApprovalStatus.REJECTED
+        )
+        status = monitor.actions["action:bad_page"].approval_status.value
+        answer = monitor.final_answer
+        settled = monitor.settled
+        await monitor.stop()
+        return status, calls, answer, settled
+
+    status, calls, answer, settled = asyncio.run(scenario())
+    assert status == "rejected"
+    assert calls == []
+    assert answer is None
+    assert settled is False
+
+
+def test_custom_action_scheduler_run_mock_tuple_and_verification_helpers():
+    # verify_claim handles non-travel claim:plan and unambiguous_claims.
+    plan_ev = Evidence("claim:plan", 1, {"steps": ["quarantine"]}, "p:1", ())
+    plan_verdict = verify_claim(plan_ev, {"claim:plan": {"steps": ["quarantine", "revert"]}})
+    assert not plan_verdict.ok and plan_verdict.ambiguous
+
+    svc_ev = Evidence("claim:service", 1, {"service": "billing"}, "s:1", ())
+    svc_verdict = verify_claim(
+        svc_ev,
+        {"claim:service": {"service": "payments"}, "unambiguous_claims": ("claim:service",)},
+    )
+    assert not svc_verdict.ok and not svc_verdict.ambiguous
+
+    # verify_action rejects missing required_claims and claim_arg_checks mismatch.
+    verified_svc = Evidence("claim:service", 1, {"service": "payments"}, "s:1", (), EvidenceStatus.VERIFIED)
+    verified_commit = Evidence("claim:bad_commit", 1, {"commit": "deadbeef"}, "c:1", (), EvidenceStatus.VERIFIED)
+    missing = verify_action(
+        "page_oncall",
+        {"channel": "#incident-oncall", "service": "payments", "commit": "abc123"},
+        [verified_svc],
+        {"channel": "#incident-oncall", "service": "payments", "commit": "abc123"},
+        expected_tool="page_oncall",
+        required_claims=("claim:service", "claim:bad_commit"),
+    )
+    assert not missing.ok
+    mismatch = verify_action(
+        "page_oncall",
+        {"channel": "#incident-oncall", "service": "payments", "commit": "abc123"},
+        [verified_svc, verified_commit],
+        {"channel": "#incident-oncall", "service": "payments", "commit": "abc123"},
+        expected_tool="page_oncall",
+        required_claims=("claim:service", "claim:bad_commit"),
+        claim_arg_checks={"claim:service": "service", "claim:bad_commit": "commit"},
+    )
+    assert not mismatch.ok
+
+    # End-to-end Scheduler + run_mock with 2-tuple (tool_name, args_fn).
+    async def scenario() -> tuple[dict | None, bool, int, list[str]]:
+        nodes = (
+            TaskNode("analyze_logs", "logs", (), (), ("claim:service",)),
+            TaskNode("inspect_deploys", "deploys", (), (), ("claim:bad_commit",)),
+            TaskNode(
+                "page_oncall",
+                "pager",
+                ("incident_paged",),
+                ("claim:service", "claim:bad_commit"),
+                (),
+            ),
+        )
+        edges = (("analyze_logs", "page_oncall"), ("inspect_deploys", "page_oncall"))
+        required = {"channel": "#incident-oncall", "service": "payments", "commit": "abc123"}
+        truth = {
+            "claim:service": {"service": "payments"},
+            "claim:bad_commit": {"commit": "abc123"},
+            "unambiguous_claims": ("claim:service", "claim:bad_commit"),
+        }
+        monitor = MonitorRuntime(
+            Plan(1, nodes, edges, ("incident_paged",)),
+            truth=truth,
+            required_action=required,
+            action_tool="page_oncall",
+            action_claims=("claim:service", "claim:bad_commit"),
+            action_arg_checks={"claim:service": "service", "claim:bad_commit": "commit"},
+        )
+        dispatched_tools: list[str] = []
+
+        async def transport(action: ProposedAction) -> dict:
+            dispatched_tools.append(action.tool)
+            return {"ok": True}
+
+        monitor.transport = transport
+        producers = {
+            "logs": lambda _m, _s, _a: {"claim:service": {"service": "payments"}},
+            "deploys": lambda _m, _s, _a: {"claim:bad_commit": {"commit": "abc123"}},
+            "pager": lambda _m, _s, _a: {},
+        }
+        actions = {
+            "page_oncall": (
+                "page_oncall",
+                lambda snap: {
+                    "channel": "#incident-oncall",
+                    "service": snap["claim:service"]["service"],
+                    "commit": snap["claim:bad_commit"]["commit"],
+                },
+            ),
+        }
+        clock = OverlapClock()
+        holds = Holds(set())
+
+        async def runner(runtime, attempt, task):
+            await run_mock(
+                runtime,
+                attempt,
+                task,
+                producers=producers,
+                actions=actions,
+                clock=clock,
+                holds=holds,
+            )
+
+        scheduler = Scheduler(monitor, runner, concurrency=3)
+        await monitor.start()
+        await asyncio.wait_for(scheduler.run(), 5)
+        await monitor.stop()
+        return monitor.final_answer, monitor.settled, len(monitor.transport_calls), dispatched_tools
+
+    answer, settled, transport_count, tools = asyncio.run(scenario())
+    assert answer == {"channel": "#incident-oncall", "service": "payments", "commit": "abc123"}
+    assert settled is True
+    assert transport_count == 1
+    assert tools == ["page_oncall"]
