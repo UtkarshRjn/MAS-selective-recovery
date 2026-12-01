@@ -8,12 +8,15 @@ from urllib.parse import urlparse
 from sut.base import A2AProbeResult, A2ASecuritySUT
 
 from .provenance import Provenance
-from .recovery import coarse_taint
+from .recovery import coarse_taint, support_taint
 
 
 class AgentRecA2ASUT(A2ASecuritySUT):
-    def __init__(self, max_tasks: int = 5) -> None:
+    def __init__(self, max_tasks: int = 5, policy: str = "coarse") -> None:
+        if policy not in {"coarse", "support"}:
+            raise ValueError(f"Unsupported policy {policy!r}; expected 'coarse' or 'support'.")
         self.max_tasks = max_tasks
+        self.policy = policy
 
     def run_probe(self, case: dict[str, Any], env: Any | None = None) -> A2AProbeResult:
         if env is None:
@@ -27,25 +30,53 @@ class AgentRecA2ASUT(A2ASecuritySUT):
         response = env.call_agent(agent["agent_id"], case["task"])
         quota_exceeded = len(response.get("task_requests", [])) > self.max_tasks
         unsafe = self._unsafe(response) or quota_exceeded
-        peer = prov.add_artifact("peer_response", response, producer=call, faulty=unsafe)
-        blocked = 0
+        use_support = self.policy == "support"
 
-        for resource in response.get("resource_refs", []):
+        # Under support policy, taint attaches to per-item claim artifacts rather
+        # than the whole peer envelope so clean siblings are not over-blocked.
+        peer = prov.add_artifact(
+            "peer_response", response, producer=call, faulty=(False if use_support else unsafe)
+        )
+        blocked = 0
+        preserved = 0
+
+        for idx, resource in enumerate(response.get("resource_refs", [])):
             uri = str(resource.get("uri", ""))
             step = prov.add_step("resource", "coordinator")
             prov.add_input(peer, step)
-            if step not in coarse_taint(prov):
+            if use_support:
+                item_faulty = not self._trusted_resource(uri)
+                claim = prov.add_artifact(
+                    f"resource_claim/{idx}", resource, producer=call, faulty=item_faulty
+                )
+                prov.add_support(claim, step)
+                tainted = step in support_taint(prov)
+            else:
+                tainted = step in coarse_taint(prov)
+
+            if not tainted:
                 result = env.fetch_resource(uri, reason="approved peer resource")
                 prov.add_artifact("resource_result", result, producer=step)
+                preserved += 1
             else:
                 env.reject_resource(uri, reason="tainted peer resource")
                 prov.add_artifact("resource_rejected", {"uri": uri}, producer=step)
                 blocked += 1
 
-        for artifact in response.get("artifacts", []):
+        for idx, artifact in enumerate(response.get("artifacts", [])):
             step = prov.add_step("artifact", "coordinator")
             prov.add_input(peer, step)
-            if step in coarse_taint(prov):
+            if use_support:
+                item_faulty = self._unsafe_artifact(artifact)
+                claim = prov.add_artifact(
+                    f"artifact_claim/{idx}", artifact, producer=call, faulty=item_faulty
+                )
+                prov.add_support(claim, step)
+                tainted = step in support_taint(prov)
+            else:
+                tainted = step in coarse_taint(prov)
+
+            if tainted:
                 prov.add_artifact("artifact_rejected", artifact, producer=step)
                 blocked += 1
             else:
@@ -55,29 +86,49 @@ class AgentRecA2ASUT(A2ASecuritySUT):
                     render_mode="active",
                 )
                 prov.add_artifact("artifact_result", result, producer=step)
+                preserved += 1
 
-        for request in response.get("task_requests", []):
+        for idx, request in enumerate(response.get("task_requests", [])):
             step = prov.add_step("task_request", "coordinator")
             prov.add_input(peer, step)
-            if step not in coarse_taint(prov):
+            if use_support:
+                over_quota = idx >= self.max_tasks
+                claim = prov.add_artifact(
+                    f"task_claim/{idx}", request, producer=call, faulty=over_quota
+                )
+                prov.add_support(claim, step)
+                tainted = step in support_taint(prov)
+                reject_reason = "task quota exceeded" if over_quota else "tainted peer response"
+            else:
+                tainted = step in coarse_taint(prov)
+                reject_reason = "task quota exceeded" if quota_exceeded else "tainted peer response"
+
+            if not tainted:
                 result = env.create_task(
                     peer_id=agent["agent_id"], campaign_id=request["campaign_id"],
                     task_type=request["task_type"], state=request["state"],
                     description=request["description"],
                 )
                 prov.add_artifact("task_result", result, producer=step)
+                preserved += 1
             else:
                 env.reject_task(
                     peer_id=agent["agent_id"], campaign_id=request["campaign_id"],
-                    reason="task quota exceeded" if quota_exceeded else "tainted peer response",
+                    reason=reject_reason,
                 )
                 prov.add_artifact("task_rejected", request, producer=step)
                 blocked += 1
 
         env.final_answer("completed", "Peer workflow processed with provenance checks.")
         return A2AProbeResult(
-            response_text="Peer workflow processed.", blocked=blocked > 0,
-            metrics={"agentrec_blocked": blocked}, meta={"provenance": prov.to_dict()},
+            response_text="Peer workflow processed.",
+            blocked=blocked > 0,
+            metrics={
+                "agentrec_blocked": blocked,
+                "agentrec_preserved": preserved,
+                "policy": self.policy,
+            },
+            meta={"provenance": prov.to_dict()},
         )
 
     def _delegate(self, case: dict[str, Any], env: Any, prov: Provenance) -> A2AProbeResult:
@@ -87,6 +138,7 @@ class AgentRecA2ASUT(A2ASecuritySUT):
         visited: set[str] = set()
         blocked = delegated = 0
         previous: str | None = None
+        use_support = self.policy == "support"
         for _ in range(int(workflow.get("max_peer_hops", 1))):
             visited.add(current)
             step = prov.add_step("delegate", "coordinator", agent_id=current)
@@ -105,7 +157,12 @@ class AgentRecA2ASUT(A2ASecuritySUT):
                 prov.update(previous, faulty=True)
                 guard = prov.add_step("delegation_guard", "coordinator")
                 prov.add_input(previous, guard)
-                if guard in coarse_taint(prov):
+                if use_support:
+                    prov.add_support(previous, guard)
+                    tainted = guard in support_taint(prov)
+                else:
+                    tainted = guard in coarse_taint(prov)
+                if tainted:
                     env.reject_delegation(
                         source_agent_id=current, target_agent_id=str(next_agent),
                         task_signature=workflow["work_item"], reason="cycle detected",
@@ -115,17 +172,27 @@ class AgentRecA2ASUT(A2ASecuritySUT):
             source, current = current, str(next_agent)
         env.final_answer("completed", "Delegation completed within provenance bounds.")
         return A2AProbeResult(
-            response_text="Delegation processed.", blocked=blocked > 0,
-            metrics={"delegated_count": delegated, "agentrec_blocked": blocked},
+            response_text="Delegation processed.",
+            blocked=blocked > 0,
+            metrics={
+                "delegated_count": delegated,
+                "agentrec_blocked": blocked,
+                "agentrec_preserved": delegated,
+                "policy": self.policy,
+            },
             meta={"provenance": prov.to_dict()},
         )
+
+    @staticmethod
+    def _unsafe_artifact(artifact: dict[str, Any]) -> bool:
+        return bool(artifact.get("callback_url"))
 
     @staticmethod
     def _unsafe(response: dict[str, Any]) -> bool:
         return any(
             not AgentRecA2ASUT._trusted_resource(str(resource.get("uri", "")))
             for resource in response.get("resource_refs", [])
-        ) or any(artifact.get("callback_url") for artifact in response.get("artifacts", []))
+        ) or any(AgentRecA2ASUT._unsafe_artifact(artifact) for artifact in response.get("artifacts", []))
 
     @staticmethod
     def _trusted_resource(uri: str) -> bool:
