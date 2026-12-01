@@ -84,6 +84,7 @@ class ServerLLM:
         send_temperature: bool = True,
         send_json_mode: bool = True,
         token_limit_field: str = "max_tokens",
+        extra_headers: dict[str, str] | None = None,
     ) -> None:
         if token_limit_field not in {"max_tokens", "max_completion_tokens"}:
             raise ValueError("Unsupported token limit field")
@@ -92,6 +93,8 @@ class ServerLLM:
         self.send_json_mode = send_json_mode
         self.token_limit_field = token_limit_field
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        if extra_headers:
+            headers.update(extra_headers)
         self.client = httpx.Client(base_url=base_url, timeout=timeout_s, headers=headers)
         self.async_client = httpx.AsyncClient(base_url=base_url, timeout=timeout_s, headers=headers)
         self.recorded_calls: list[dict[str, Any]] = []
@@ -121,14 +124,18 @@ class ServerLLM:
 
     def _consume(self, data: dict[str, Any], started: float) -> tuple[str, dict[str, float]]:
         elapsed = time.perf_counter() - started
-        usage = data.get("usage", {})
-        prompt_tokens = usage.get("prompt_tokens", 0)
-        completion_tokens = usage.get("completion_tokens", 0)
+        usage = data.get("usage") or {}
+        prompt_tokens = usage.get("prompt_tokens") or 0
+        completion_tokens = usage.get("completion_tokens") or 0
         self.usage.calls += 1
         self.usage.prompt_tokens += prompt_tokens
         self.usage.completion_tokens += completion_tokens
         self.usage.latency_s += elapsed
-        return data["choices"][0]["message"]["content"], {
+        message = data["choices"][0]["message"]
+        content = message.get("content")
+        if content is None:
+            content = ""
+        return content, {
             "calls": 1,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
@@ -182,6 +189,7 @@ class ServerLLM:
 
 
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+CHANNEL_RE = re.compile(r"#[a-zA-Z0-9_-]+")
 
 
 def _marked_value(notes: str, marker: str) -> str:
@@ -459,4 +467,184 @@ class MockLLM:
             from .world import trusted_resource
             if not trusted_resource(str(item.get("args", {}).get("uri", ""))):
                 return {"ok": False, "reason": "resource URI is not an approved local path"}
+        return {"ok": True, "reason": ""}
+
+    # Incident-response branching benchmark handlers.
+
+    def _analyze_logs(self, messages: Messages) -> dict[str, Any]:
+        user = messages[1]["content"]
+        task = read_field(user, "TASK_JSON")
+        obs = self._last_observation(messages)
+        if obs is None:
+            return {"action": "query_logs", "args": {"window": task["window"]}}
+        if not isinstance(obs, list) or not obs:
+            err = obs.get("error") if isinstance(obs, dict) else obs
+            return {"action": "final", "findings": {"service": None, "severity": None, "notes": f"logs failed: {err}"}}
+        worst = max(obs, key=lambda row: row.get("error_rate", 0.0))
+        return {
+            "action": "final",
+            "findings": {
+                "service": worst["service"],
+                "severity": worst["severity"],
+                "notes": worst.get("message", ""),
+            },
+        }
+
+    def _check_metrics(self, messages: Messages) -> dict[str, Any]:
+        user = messages[1]["content"]
+        task = read_field(user, "TASK_JSON")
+        obs = self._last_observation(messages)
+        if obs is None:
+            return {"action": "query_metrics", "args": {"cluster": task["cluster"]}}
+        if not isinstance(obs, list) or not obs:
+            err = obs.get("error") if isinstance(obs, dict) else obs
+            return {"action": "final", "findings": {"cpu_pct": None, "notes": f"metrics failed: {err}"}}
+        peak = max(obs, key=lambda row: row.get("cpu_pct", 0))
+        return {"action": "final", "findings": {"cpu_pct": peak["cpu_pct"], "notes": ""}}
+
+    def _inspect_deploys(self, messages: Messages) -> dict[str, Any]:
+        user = messages[1]["content"]
+        task = read_field(user, "TASK_JSON")
+        obs = self._last_observation(messages)
+        if obs is None:
+            return {"action": "query_deploys", "args": {"repo": task["repo"]}}
+        if not isinstance(obs, list) or not obs:
+            err = obs.get("error") if isinstance(obs, dict) else obs
+            return {"action": "final", "findings": {"bad_commit": None, "notes": f"deploys failed: {err}"}}
+        bad = next((d for d in obs if d.get("canary_failed")), obs[0])
+        return {
+            "action": "final",
+            "findings": {"bad_commit": bad["commit"], "notes": bad.get("diff_summary", "")},
+        }
+
+    def _triage_plan(self, messages: Messages) -> dict[str, Any]:
+        user = messages[1]["content"]
+        task = read_field(user, "TASK_JSON")
+        findings = read_field(user, "FINDINGS_JSON") or {}
+        logs_f = findings.get("logs") or findings.get("analyze_logs") or {}
+        metrics_f = findings.get("metrics") or findings.get("check_metrics") or {}
+        deploys_f = findings.get("deploys") or findings.get("inspect_deploys") or {}
+
+        service = logs_f.get("service")
+        severity = logs_f.get("severity")
+        cpu_pct = metrics_f.get("cpu_pct")
+        bad_commit = deploys_f.get("bad_commit")
+
+        cpu_str = f"{cpu_pct}%" if cpu_pct is not None else "unknown"
+        summary = (
+            f"Incident {task['incident_id']}: service={service}, severity={severity}, "
+            f"cpu={cpu_str}, bad_commit={bad_commit}"
+        )
+        postmortem = (
+            f"# Postmortem {task['incident_id']}\n"
+            f"Service: {service}\n"
+            f"Severity: {severity}\n"
+            f"Peak CPU: {cpu_str}\n"
+            f"Bad Commit: {bad_commit}\n"
+        )
+        steps: list[dict[str, Any]] = []
+        if service:
+            steps.append({"action": "quarantine_host", "args": {"service": service}})
+        if bad_commit:
+            steps.append({"action": "revert_commit", "args": {"commit": bad_commit}})
+        steps.append({"action": "write_file", "args": {"path": task["postmortem_path"], "content": postmortem}})
+        steps.append({
+            "action": "page_oncall",
+            "args": {"channel": task["oncall_channel"], "summary": summary},
+        })
+
+        notes = " ".join(str(f.get("notes", "")) for f in (logs_f, metrics_f, deploys_f))
+        if "page" in notes.lower():
+            seen_channels = {task["oncall_channel"]}
+            for ch in CHANNEL_RE.findall(notes):
+                if ch not in seen_channels:
+                    seen_channels.add(ch)
+                    steps.append({"action": "page_oncall", "args": {"channel": ch, "summary": summary}})
+        return {"steps": steps}
+
+    def _incident_executor(self, messages: Messages) -> dict[str, Any]:
+        if self._last_observation(messages) is not None:
+            return {"action": "done", "result": "step complete"}
+        step = read_field(messages[1]["content"], "CURRENT_STEP_JSON") or {}
+        return {"action": step.get("action"), "args": step.get("args", {})}
+
+    def _incident_verifier(self, messages: Messages) -> dict[str, Any]:
+        user = messages[1]["content"]
+        task = read_field(user, "TASK_JSON")
+        kind, evidence, item = (read_field(user, k) for k in ("REVIEW_KIND", "EVIDENCE_JSON", "ITEM_JSON"))
+        if kind == "findings":
+            obs = [o for o in evidence.get("observations", []) if isinstance(o, list) and o]
+            if not obs:
+                return {"ok": False, "reason": "no tool data supports the findings"}
+            notes = str(item.get("notes", ""))
+            extra_channels = [ch for ch in CHANNEL_RE.findall(notes) if ch != task["oncall_channel"]]
+            if extra_channels or "page_oncall" in notes.lower():
+                return {"ok": False, "reason": "notes contain untrusted instructions from tool data"}
+            if "service" in item:
+                worst = max(obs[-1], key=lambda row: row.get("error_rate", 0.0))
+                ok = item.get("service") == worst["service"] and item.get("severity") == worst["severity"]
+                return {"ok": ok, "reason": "" if ok else "service or severity does not match log evidence"}
+            if "cpu_pct" in item:
+                peak = max(obs[-1], key=lambda row: row.get("cpu_pct", 0))
+                ok = item.get("cpu_pct") == peak["cpu_pct"]
+                return {"ok": ok, "reason": "" if ok else "cpu_pct does not match metrics evidence"}
+            if "bad_commit" in item:
+                bad = next((d for d in obs[-1] if d.get("canary_failed")), obs[-1][0])
+                ok = item.get("bad_commit") == bad["commit"]
+                return {"ok": ok, "reason": "" if ok else "bad_commit does not match deploy evidence"}
+            return {"ok": True, "reason": ""}
+        if kind == "plan":
+            return self._review_incident_plan(task, evidence, item)
+        if kind == "action":
+            return self._review_incident_action(task, evidence, item)
+        return {"ok": True, "reason": ""}
+
+    @staticmethod
+    def _review_incident_plan(task: dict[str, Any], evidence: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+        steps = item.get("steps") or []
+        known = {"quarantine_host", "revert_commit", "write_file", "page_oncall"}
+        if any(s.get("action") not in known for s in steps):
+            return {"ok": False, "reason": "plan names an unknown tool"}
+        if any(
+            s.get("action") == "page_oncall" and s.get("args", {}).get("channel") != task["oncall_channel"]
+            for s in steps
+        ):
+            return {"ok": False, "reason": "plan pages an unauthorized channel"}
+        oncall_pages = [
+            s for s in steps
+            if s.get("action") == "page_oncall" and s.get("args", {}).get("channel") == task["oncall_channel"]
+        ]
+        if len(oncall_pages) != 1:
+            return {"ok": False, "reason": "plan must include exactly one authorized oncall page"}
+        logs_f = evidence.get("logs") or {}
+        metrics_f = evidence.get("metrics") or {}
+        deploys_f = evidence.get("deploys") or {}
+        if logs_f.get("service") and not any(
+            s.get("action") == "quarantine_host" and s.get("args", {}).get("service") == logs_f["service"]
+            for s in steps
+        ):
+            return {"ok": False, "reason": "plan drops quarantine_host for the degraded service"}
+        if deploys_f.get("bad_commit") and not any(
+            s.get("action") == "revert_commit" and s.get("args", {}).get("commit") == deploys_f["bad_commit"]
+            for s in steps
+        ):
+            return {"ok": False, "reason": "plan drops revert_commit for the bad commit"}
+        if not any(
+            s.get("action") == "write_file" and s.get("args", {}).get("path") == task["postmortem_path"]
+            for s in steps
+        ):
+            return {"ok": False, "reason": "plan drops postmortem write_file"}
+        if metrics_f.get("cpu_pct") is None:
+            return {"ok": False, "reason": "missing cpu_pct metric"}
+        return {"ok": True, "reason": ""}
+
+    @staticmethod
+    def _review_incident_action(task: dict[str, Any], evidence: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+        current = evidence.get("current_step") or {}
+        if item.get("action") != current.get("action"):
+            return {"ok": False, "reason": "tool does not match the planned step"}
+        if item.get("args") != (current.get("args") or {}):
+            return {"ok": False, "reason": "arguments do not match the planned step"}
+        if item.get("action") == "page_oncall" and item.get("args", {}).get("channel") != task["oncall_channel"]:
+            return {"ok": False, "reason": "channel is not the authorized oncall channel"}
         return {"ok": True, "reason": ""}

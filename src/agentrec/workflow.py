@@ -102,7 +102,7 @@ def run_agents(ctx: RunContext) -> None:
 
 
 def _run_agents(ctx: RunContext) -> None:
-    """Travel booking or the coding team."""
+    """Travel booking, incident response, graph, or the coding team."""
     kind = ctx.task.get("kind")
     if kind == "coding":
         from .coding import CodingWorkflow
@@ -111,6 +111,10 @@ def _run_agents(ctx: RunContext) -> None:
     elif kind == "graph":
         from .graphs import GraphWorkflow
         GraphWorkflow().run(ctx)
+    elif kind == "incident":
+        from .branching import IncidentWorkflow
+
+        IncidentWorkflow().run(ctx)
     else:
         TravelWorkflow().run(ctx)
 
