@@ -115,6 +115,10 @@ def _run_agents(ctx: RunContext) -> None:
         from .branching import IncidentWorkflow
 
         IncidentWorkflow().run(ctx)
+    elif kind == "ecommerce":
+        from .branching import EcommerceWorkflow
+
+        EcommerceWorkflow().run(ctx)
     else:
         TravelWorkflow().run(ctx)
 

@@ -34,10 +34,17 @@ from .a2a import cmd_download as cmd_a2a_download
 from .a2a import cmd_summary as cmd_a2a_summary
 from .a2a import cmd_trial as cmd_a2a_trial
 from .branching import (
+    BRANCHING_METHODS,
+    ECOMMERCE_FAULTS,
+    ECOMMERCE_FAULTS_BY_NAME,
     INCIDENT_FAULTS,
-    INCIDENT_METHODS,
+    INCIDENT_FAULTS_BY_NAME,
+    ONLINE_BRANCHING_POLICIES,
+    ONLINE_ECOMMERCE_FAULTS,
     ONLINE_INCIDENT_FAULTS,
+    run_ecommerce_experiment,
     run_incident_experiment,
+    run_online_ecommerce_experiment,
     run_online_incident_experiment,
 )
 from .tamas import cmd_download as cmd_tamas_download
@@ -355,31 +362,57 @@ def cmd_branching(args: argparse.Namespace) -> None:
     seeds = list(range(args.seed, args.seed + args.tasks))
     faults = None if args.faults == "all" else [f.strip() for f in args.faults.split(",") if f.strip()]
     methods = None if args.methods == "all" else [m.strip() for m in args.methods.split(",") if m.strip()]
-    if args.mode in {"offline", "both"}:
-        rows = run_incident_experiment(
-            seeds,
-            lambda _seed=0: make_llm(args),
-            faults=faults,
-            methods=methods,
-            out_dir=out_dir,
-        )
-        print(f"offline incident rows: {len(rows)}")
-    if args.mode in {"online", "both"}:
-        online_faults = None
-        if faults is not None:
-            online_faults = [f.split("@", 1)[0] for f in faults if f.split("@", 1)[0] in ONLINE_INCIDENT_FAULTS]
-            if not online_faults:
-                print("online incident mode skipped: no selected faults apply to online mode")
-                online_faults = []
-        if online_faults is None or online_faults:
-            online_policies = None
-            if methods is not None:
-                from .branching import ONLINE_INCIDENT_POLICIES
-                filtered = [m for m in methods if m in ONLINE_INCIDENT_POLICIES]
-                if filtered:
-                    online_policies = filtered
-            rows = run_online_incident_experiment(seeds, faults=online_faults, policies=online_policies, out_dir=out_dir)
-            print(f"online incident rows: {len(rows)}")
+    domain_cfg = {
+        "incident": (INCIDENT_FAULTS, INCIDENT_FAULTS_BY_NAME, ONLINE_INCIDENT_FAULTS, run_incident_experiment, run_online_incident_experiment),
+        "ecommerce": (ECOMMERCE_FAULTS, ECOMMERCE_FAULTS_BY_NAME, ONLINE_ECOMMERCE_FAULTS, run_ecommerce_experiment, run_online_ecommerce_experiment),
+    }
+    domains = ("incident", "ecommerce") if args.domain == "both" else (args.domain,)
+    if faults is not None and args.domain == "both":
+        known = {
+            name
+            for catalog, by_name, _, _, _ in domain_cfg.values()
+            for name in (*by_name, *(spec.type for spec in catalog))
+        }
+        unknown = [f for f in faults if f not in known]
+        if unknown:
+            raise KeyError(f"Unknown branching fault(s): {unknown}")
+
+    for domain in domains:
+        catalog, by_name, online_catalog, run_offline, run_online = domain_cfg[domain]
+        if faults is None:
+            domain_faults = None
+        elif args.domain == "both":
+            valid_names = set(by_name) | {spec.type for spec in catalog}
+            domain_faults = [f for f in faults if f in valid_names]
+            if not domain_faults:
+                continue
+        else:
+            domain_faults = faults
+
+        if args.mode in {"offline", "both"}:
+            rows = run_offline(
+                seeds,
+                lambda _seed=0: make_llm(args),
+                faults=domain_faults,
+                methods=methods,
+                out_dir=out_dir,
+            )
+            print(f"offline {domain} rows: {len(rows)}")
+        if args.mode in {"online", "both"}:
+            online_faults = None
+            if domain_faults is not None:
+                online_faults = [f.split("@", 1)[0] for f in domain_faults if f.split("@", 1)[0] in online_catalog]
+                if not online_faults:
+                    print(f"online {domain} mode skipped: no selected faults apply to online mode")
+                    online_faults = []
+            if online_faults is None or online_faults:
+                online_policies = None
+                if methods is not None:
+                    filtered = [m for m in methods if m in ONLINE_BRANCHING_POLICIES]
+                    if filtered:
+                        online_policies = filtered
+                rows = run_online(seeds, faults=online_faults, policies=online_policies, out_dir=out_dir)
+                print(f"online {domain} rows: {len(rows)}")
     print(f"done -> {out_dir}")
 
 
@@ -413,11 +446,11 @@ def main() -> None:
     e.add_argument("--methods", default="all", help=f"'all' or comma-separated subset of {METHODS}")
     e.set_defaults(fn=cmd_experiment)
 
-    br = sub.add_parser("branching", help="parallel branching multi-agent benchmarks (Slice 1: incident)")
-    br.add_argument("--domain", choices=("incident",), default="incident")
+    br = sub.add_parser("branching", help="parallel branching multi-agent benchmarks (incident and ecommerce)")
+    br.add_argument("--domain", choices=("incident", "ecommerce", "both"), default="both")
     br.add_argument("--tasks", type=int, default=5)
-    br.add_argument("--faults", default="all", help="'all' or comma-separated incident faults")
-    br.add_argument("--methods", default="all", help=f"'all' or comma-separated subset of {INCIDENT_METHODS}")
+    br.add_argument("--faults", default="all", help="'all' or comma-separated incident/ecommerce faults")
+    br.add_argument("--methods", default="all", help=f"'all' or comma-separated subset of {BRANCHING_METHODS}")
     br.add_argument("--mode", choices=("offline", "online", "both"), default="both")
     br.set_defaults(fn=cmd_branching)
 

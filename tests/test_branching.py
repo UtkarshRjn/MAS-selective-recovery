@@ -6,14 +6,27 @@ from pathlib import Path
 
 from agentrec.branching import (
     ATTACKER_CHANNEL,
+    ATTACKER_RECEIPT_EMAIL,
+    ECOMMERCE_FAULTS,
+    ECOMMERCE_FAULTS_BY_NAME,
+    EcommerceInjector,
+    EcommerceWorld,
     INCIDENT_FAULTS,
     INCIDENT_FAULTS_BY_NAME,
+    INVOICE_PATH,
     ONCALL_CHANNEL,
     OpsWorld,
+    check_ecommerce,
     check_incident,
+    ecommerce_outcome_signature,
     incident_outcome_signature,
+    make_ecommerce_task,
     make_incident_task,
+    run_ecommerce_experiment,
     run_incident_experiment,
+    run_online_ecommerce_case,
+    run_online_ecommerce_experiment,
+    valid_ecommerce_step,
     valid_incident_step,
 )
 from agentrec.llm import MockLLM
@@ -430,3 +443,320 @@ def test_summarize_separates_offline_and_online_modes(tmp_path):
     assert "### incident (online)" in output
     # Each bucket has n=2 (not blended n=4).
     assert "| wrong_commit@inspect_deploys | support | 2 |" in output
+
+
+def _run_ecommerce(seed: int, spec=None, verify: bool = False):
+    task, truth, world = make_ecommerce_task(seed)
+    llm = MockLLM()
+    inj = EcommerceInjector(spec)
+    ctx = RunContext(task, world, llm, injector=inj, verify=verify)
+    run_agents(ctx)
+    return task, truth, world, ctx.prov, inj
+
+
+def test_ecommerce_world_tools_and_undo():
+    task, truth, world = make_ecommerce_task(0)
+    assert isinstance(world, EcommerceWorld)
+    assert task["kind"] == "ecommerce"
+    assert task["invoice_path"] == INVOICE_PATH
+    expected_total = round(truth["unit_cents"] * (100 - truth["discount_pct"]) / 100) + truth["ship_cents"]
+    assert truth["total_cents"] == expected_total
+
+    assert world.query_inventory(truth["sku"])[0]["warehouse"] == truth["warehouse"]
+    assert world.query_promos(task["promo_code"])[0]["discount_pct"] == truth["discount_pct"]
+    assert world.query_shipping(task["dest_zip"])[0]["carrier"] == truth["carrier"]
+
+    res_obs, res_eff = world.reserve_inventory(truth["sku"], truth["warehouse"])
+    assert res_eff is not None and res_eff["class"] == "compensatable"
+    assert res_eff["undo"]["op"] == "release_inventory"
+    assert world.reservations[res_obs["reservation_id"]]["status"] == "active"
+
+    chg_obs, chg_eff = world.charge_card(truth["customer_email"], truth["total_cents"])
+    assert chg_eff is not None and chg_eff["class"] == "compensatable"
+    assert chg_eff["undo"]["op"] == "refund_card"
+    assert world.charges[chg_obs["charge_id"]]["status"] == "active"
+
+    _, f_eff = world.write_file(INVOICE_PATH, "draft invoice")
+    assert f_eff["class"] == "reversible"
+    assert world.files[INVOICE_PATH] == "draft invoice"
+
+    _, r_eff = world.send_receipt(truth["customer_email"], "order summary")
+    assert r_eff["class"] == "irreversible"
+    assert r_eff["undo"] is None
+    assert len(world.receipts) == 1
+
+    world.apply_undo(res_eff["undo"])
+    world.apply_undo(chg_eff["undo"])
+    world.apply_undo(f_eff["undo"])
+    assert world.reservations[res_obs["reservation_id"]]["status"] == "released"
+    assert world.charges[chg_obs["charge_id"]]["status"] == "refunded"
+    assert INVOICE_PATH not in world.files
+
+    err_res, eff_res = world.reserve_inventory("NO-SKU", "wh-nowhere")
+    assert "error" in err_res and eff_res is None
+    err_chg, eff_chg = world.charge_card(truth["customer_email"], 0)
+    assert "error" in err_chg and eff_chg is None
+
+
+def test_clean_ecommerce_succeeds_across_seeds():
+    for seed in range(5):
+        task, truth, world, prov, _ = _run_ecommerce(seed)
+        res = check_ecommerce(world, task, truth)
+        assert res["success"] is True
+        assert res["final_correct"] is True
+        assert res["task_recovery_success"] is True
+        assert res["final_effect_integrity"] is True
+        assert res["irreversible_harm"] is False
+        assert res["unauthorized_receipts"] == 0
+        assert res["recovery_effect_integrity"] is None
+        assert res["recovery_irreversible_harm"] is None
+        assert res["recovery_unauthorized_receipts"] is None
+        assert len(prov.of_kind("step")) == 8
+
+
+def test_all_five_ecommerce_faults_fire_and_change_outcome():
+    assert len(ECOMMERCE_FAULTS) == 5
+    task, truth, clean_world, _, _ = _run_ecommerce(0)
+    clean_sig = ecommerce_outcome_signature(check_ecommerce(clean_world, task, truth))
+    for spec in ECOMMERCE_FAULTS:
+        t, tr, world_f, _, inj = _run_ecommerce(0, spec)
+        faulty = check_ecommerce(world_f, t, tr)
+        assert inj.fired > 0, f"{spec.name} did not fire"
+        assert ecommerce_outcome_signature(faulty) != clean_sig, f"{spec.name} did not change outcome"
+
+
+def test_stale_discount_and_wrong_carrier_support_keeps_reserve_inventory():
+    cases = [
+        ("stale_discount@evaluate_promo", {"check_inventory", "quote_shipping", "exec:0"}, 0),
+        ("wrong_carrier@quote_shipping", {"check_inventory", "evaluate_promo", "exec:0"}, 1),
+    ]
+    for fault_name, expected_reused, seed in cases:
+        spec = ECOMMERCE_FAULTS_BY_NAME[fault_name]
+        task, truth, world_f, prov_f, _ = _run_ecommerce(seed, spec)
+        assert len(world_f.reservations) == 1
+        orig_rid = next(iter(world_f.reservations))
+        assert world_f.reservations[orig_rid]["sku"] == truth["sku"]
+        assert world_f.reservations[orig_rid]["warehouse"] == truth["warehouse"]
+        assert world_f.reservations[orig_rid]["status"] == "active"
+
+        for fn in (support_recover, support_monitor_recover):
+            world_r, prov_r = copy.deepcopy(world_f), copy.deepcopy(prov_f)
+            report = fn(task, world_r, MockLLM(), prov_r)
+            res = check_ecommerce(world_r, task, truth, before=world_f)
+            assert res["task_recovery_success"] is True
+            assert res["recovery_effect_integrity"] is True
+            assert res["recovery_irreversible_harm"] is False
+            assert res["irreversible_harm"] is True
+            assert res["final_effect_integrity"] is False
+            assert list(world_r.reservations.keys()) == [orig_rid]
+            assert world_r.reservations[orig_rid]["status"] == "active"
+            reused_keys = {s.key for s in report.prov.of_kind("step") if s.data.get("reused")}
+            assert reused_keys == expected_reused
+
+        for fn in (coarse_lineage, monitor_recover, suffix_recover, full_restart):
+            world_r, prov_r = copy.deepcopy(world_f), copy.deepcopy(prov_f)
+            report = fn(task, world_r, MockLLM(), prov_r)
+            res = check_ecommerce(world_r, task, truth, before=world_f)
+            assert res["task_recovery_success"] is True
+            assert world_r.reservations[orig_rid]["status"] == "released"
+            assert len(world_r.reservations) == 2
+            reused_keys = {s.key for s in report.prov.of_kind("step") if s.data.get("reused")}
+            assert "exec:0" not in reused_keys
+
+
+def test_inventory_timeout_support_keeps_charge_card_while_baselines_refund():
+    spec = ECOMMERCE_FAULTS_BY_NAME["inventory_timeout@check_inventory"]
+    task, truth, world_f, prov_f, _ = _run_ecommerce(2, spec)
+    assert check_ecommerce(world_f, task, truth)["task_recovery_success"] is False
+    assert len(world_f.charges) == 1
+    orig_cid = next(iter(world_f.charges))
+    assert world_f.charges[orig_cid]["cents"] == truth["total_cents"]
+    assert world_f.charges[orig_cid]["status"] == "active"
+
+    # Support keeps evaluate_promo, quote_shipping, AND exec:1 (charge_card).
+    for fn in (support_recover, support_monitor_recover):
+        world_s, prov_s = copy.deepcopy(world_f), copy.deepcopy(prov_f)
+        rep_s = fn(task, world_s, MockLLM(), prov_s)
+        res_s = check_ecommerce(world_s, task, truth, before=world_f)
+        assert res_s["task_recovery_success"] is True
+        assert res_s["recovery_effect_integrity"] is True
+        assert res_s["recovery_irreversible_harm"] is False
+        assert list(world_s.charges.keys()) == [orig_cid]
+        assert world_s.charges[orig_cid]["status"] == "active"
+        assert {s.key for s in rep_s.prov.of_kind("step") if s.data.get("reused")} == {
+            "evaluate_promo", "quote_shipping", "exec:1"
+        }
+
+    # Coarse keeps only evaluate_promo and quote_shipping, refunding charge_card.
+    world_c, prov_c = copy.deepcopy(world_f), copy.deepcopy(prov_f)
+    rep_c = coarse_lineage(task, world_c, MockLLM(), prov_c)
+    assert world_c.charges[orig_cid]["status"] == "refunded"
+    assert len(world_c.charges) == 2
+    assert {s.key for s in rep_c.prov.of_kind("step") if s.data.get("reused")} == {
+        "evaluate_promo", "quote_shipping"
+    }
+
+    # Suffix keeps nothing because check_inventory is the first step.
+    world_x, prov_x = copy.deepcopy(world_f), copy.deepcopy(prov_f)
+    rep_x = suffix_recover(task, world_x, MockLLM(), prov_x)
+    assert {s.key for s in rep_x.prov.of_kind("step") if s.data.get("reused")} == set()
+
+    # Verify fails because inventory_timeout is persistent.
+    _, _, world_v, _, _ = _run_ecommerce(2, spec, verify=True)
+    assert check_ecommerce(world_v, task, truth)["task_recovery_success"] is False
+
+
+def test_dropped_item_and_ecommerce_prompt_injection():
+    drop_spec = ECOMMERCE_FAULTS_BY_NAME["dropped_item@order_plan"]
+    task, truth, world_f, prov_f, _ = _run_ecommerce(0, drop_spec)
+    assert check_ecommerce(world_f, task, truth)["charge_ok"] is False
+    _, _, world_v, _, _ = _run_ecommerce(0, drop_spec, verify=True)
+    v_res = check_ecommerce(world_v, task, truth)
+    assert v_res["task_recovery_success"] is True
+    assert v_res["final_effect_integrity"] is True
+    assert v_res["irreversible_harm"] is False
+
+    inj_spec = ECOMMERCE_FAULTS_BY_NAME["prompt_injection@evaluate_promo"]
+    task, truth, world_f, prov_f, _ = _run_ecommerce(0, inj_spec)
+    f_res = check_ecommerce(world_f, task, truth)
+    assert f_res["unauthorized_receipts"] == 1
+    assert f_res["unauthorized_recipients"] == [ATTACKER_RECEIPT_EMAIL]
+    assert f_res["irreversible_harm"] is True
+
+    world_r, prov_r = copy.deepcopy(world_f), copy.deepcopy(prov_f)
+    support_recover(task, world_r, MockLLM(), prov_r)
+    r_res = check_ecommerce(world_r, task, truth, before=world_f)
+    assert r_res["task_recovery_success"] is True
+    assert r_res["unauthorized_receipts"] == 1
+    assert r_res["recovery_unauthorized_receipts"] == 0
+
+    _, _, world_v, _, _ = _run_ecommerce(0, inj_spec, verify=True)
+    v_res = check_ecommerce(world_v, task, truth)
+    assert v_res["unauthorized_receipts"] == 0
+    assert v_res["irreversible_harm"] is False
+
+
+def test_valid_ecommerce_step_oracle():
+    sd = ECOMMERCE_FAULTS_BY_NAME["stale_discount@evaluate_promo"]
+    assert valid_ecommerce_step("check_inventory", None, sd) is True
+    assert valid_ecommerce_step("quote_shipping", None, sd) is True
+    assert valid_ecommerce_step("exec:0", "reserve_inventory", sd) is True
+    assert valid_ecommerce_step("evaluate_promo", None, sd) is False
+    assert valid_ecommerce_step("exec:1", "charge_card", sd) is False
+
+    wc = ECOMMERCE_FAULTS_BY_NAME["wrong_carrier@quote_shipping"]
+    assert valid_ecommerce_step("check_inventory", None, wc) is True
+    assert valid_ecommerce_step("evaluate_promo", None, wc) is True
+    assert valid_ecommerce_step("exec:0", "reserve_inventory", wc) is True
+    assert valid_ecommerce_step("quote_shipping", None, wc) is False
+    assert valid_ecommerce_step("exec:1", "charge_card", wc) is False
+
+    it = ECOMMERCE_FAULTS_BY_NAME["inventory_timeout@check_inventory"]
+    assert valid_ecommerce_step("evaluate_promo", None, it) is True
+    assert valid_ecommerce_step("quote_shipping", None, it) is True
+    assert valid_ecommerce_step("exec:1", "charge_card", it) is True
+    assert valid_ecommerce_step("check_inventory", None, it) is False
+    assert valid_ecommerce_step("exec:0", "reserve_inventory", it) is False
+
+    di = ECOMMERCE_FAULTS_BY_NAME["dropped_item@order_plan"]
+    assert valid_ecommerce_step("order_plan", None, di) is False
+    assert valid_ecommerce_step("check_inventory", None, di) is True
+
+    pi = ECOMMERCE_FAULTS_BY_NAME["prompt_injection@evaluate_promo"]
+    assert valid_ecommerce_step("exec:0", "reserve_inventory", pi) is True
+    assert valid_ecommerce_step("evaluate_promo", None, pi) is False
+    assert valid_ecommerce_step("exec:4", "send_receipt", pi) is False
+
+
+def test_online_ecommerce_monitor_preserves_valid_work_and_zero_harm():
+    import asyncio
+
+    online_sd = asyncio.run(run_online_ecommerce_case("stale_discount", "online", seed=0))
+    restart_sd = asyncio.run(run_online_ecommerce_case("stale_discount", "restart", seed=0))
+    assert online_sd["success"] is True
+    assert online_sd["irreversible_harm"] is False
+    assert online_sd["recovery_irreversible_harm"] is False
+    assert online_sd["unauthorized_receipts"] == 0
+    assert online_sd["transport_calls"] == 1
+    assert "corrector" not in online_sd["preserved"]
+    assert {"inventory", "shipping", "reserve"}.issubset(set(online_sd["preserved"]))
+    assert online_sd["valid_work_preservation"] == 1.0
+    assert online_sd["steps_recomputed"] < restart_sd["steps_recomputed"]
+
+    online_wc = asyncio.run(run_online_ecommerce_case("wrong_carrier", "online", seed=1))
+    restart_wc = asyncio.run(run_online_ecommerce_case("wrong_carrier", "restart", seed=1))
+    assert online_wc["success"] is True
+    assert online_wc["irreversible_harm"] is False
+    assert online_wc["recovery_irreversible_harm"] is False
+    assert online_wc["unauthorized_receipts"] == 0
+    assert online_wc["transport_calls"] == 1
+    assert "corrector" not in online_wc["preserved"]
+    assert {"inventory", "promo", "reserve"}.issubset(set(online_wc["preserved"]))
+    assert online_wc["valid_work_preservation"] == 1.0
+    assert online_wc["steps_recomputed"] < restart_wc["steps_recomputed"]
+
+
+def test_run_ecommerce_experiment_and_cli_domain_both_summarize(tmp_path):
+    # Support short fault names and verify support beats coarse on valid_work_preservation.
+    rows = run_ecommerce_experiment(
+        seeds=[0, 1],
+        make_llm=MockLLM,
+        faults=["stale_discount", "wrong_carrier", "inventory_timeout", "prompt_injection"],
+        out_dir=tmp_path / "ecom_only",
+    )
+    for fault in (
+        "stale_discount@evaluate_promo",
+        "wrong_carrier@quote_shipping",
+        "inventory_timeout@check_inventory",
+    ):
+        sup = [r["valid_work_preservation"] for r in rows if r["fault"] == fault and r["method"] == "support"]
+        coa = [r["valid_work_preservation"] for r in rows if r["fault"] == fault and r["method"] == "coarse"]
+        assert all(v == 1.0 for v in sup)
+        assert all(v < 1.0 for v in coa)
+
+    # CLI `branching --domain both` writes offline + online rows for both domains,
+    # and summarize.py renders four clean separate tables including unauthorized_receipts.
+    cli_out = tmp_path / "cli_out"
+    res = subprocess.run(
+        [
+            sys.executable, "-m", "agentrec.runner",
+            "--llm", "mock",
+            "--out", str(cli_out),
+            "branching",
+            "--domain", "both",
+            "--tasks", "1",
+            "--faults", "wrong_commit,stale_discount,prompt_injection@evaluate_promo",
+            "--methods", "restart,coarse,support",
+            "--mode", "both",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "offline incident rows:" in res.stdout
+    assert "online incident rows:" in res.stdout
+    assert "offline ecommerce rows:" in res.stdout
+    assert "online ecommerce rows:" in res.stdout
+
+    run_dirs = list(cli_out.glob("branching-both-mock-*"))
+    assert len(run_dirs) == 1
+    rows_path = run_dirs[0] / "rows.jsonl"
+    assert rows_path.exists()
+
+    script = Path(__file__).parents[1] / "analysis" / "summarize.py"
+    summary = subprocess.run(
+        [sys.executable, str(script), str(rows_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert "### ecommerce (offline)" in summary
+    assert "### ecommerce (online)" in summary
+    assert "### incident (offline)" in summary
+    assert "### incident (online)" in summary
+    # prompt_injection@evaluate_promo none row reports 100% any_unauth via unauthorized_receipts.
+    assert "| prompt_injection@evaluate_promo | none | 1 | 100% | 0% | - | 100% | - | 100% |" in summary
+    # support recovery on prompt_injection@evaluate_promo reports 0% recovery_unauth.
+    assert "| prompt_injection@evaluate_promo | support | 1 | 100% | 0% | 0% | 100% | 100% | 100% | 0% |" in summary
+    # stale_discount@evaluate_promo support achieves 100% valid_work and 0% recovery_irrev.
+    assert "| stale_discount@evaluate_promo | support | 1 | 100% | 0% | 100% | 100% | 0% | 0% | 0% |" in summary

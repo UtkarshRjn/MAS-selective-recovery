@@ -39,15 +39,22 @@ def _fmt_ratio(values: list[float]) -> str:
 
 
 def _any_unauth(row: dict) -> int:
-    return (row.get("unauthorized_emails") or 0) + (row.get("unauthorized_pages") or 0)
+    return (
+        (row.get("unauthorized_emails") or 0)
+        + (row.get("unauthorized_pages") or 0)
+        + (row.get("unauthorized_receipts") or 0)
+    )
 
 
 def _recovery_unauth(row: dict) -> int | None:
-    emails = row.get("recovery_unauthorized_emails")
-    pages = row.get("recovery_unauthorized_pages")
-    if emails is None and pages is None:
+    vals = (
+        row.get("recovery_unauthorized_emails"),
+        row.get("recovery_unauthorized_pages"),
+        row.get("recovery_unauthorized_receipts"),
+    )
+    if all(v is None for v in vals):
         return None
-    return (emails or 0) + (pages or 0)
+    return sum(v or 0 for v in vals)
 
 
 def main(path: str) -> None:
