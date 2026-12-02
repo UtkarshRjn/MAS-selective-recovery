@@ -33,8 +33,6 @@ def request_text(task: dict[str, Any]) -> str:
 
 
 def incident_request_text(task: dict[str, Any]) -> str:
-    if task.get("request_override"):
-        return task["request_override"]
     return (
         f"Investigate incident {task['incident_id']} in log window {task['window']}, cluster "
         f"{task['cluster']}, and repo {task['repo']}. Identify the degraded service, severity, "
@@ -305,24 +303,6 @@ def incident_researcher_messages(
     ]
 
 
-def analyze_logs_messages(
-    task: dict[str, Any], feedback: str | None = None, fault_note: dict[str, Any] | None = None
-) -> Messages:
-    return incident_researcher_messages(task, "analyze_logs", feedback, fault_note)
-
-
-def check_metrics_messages(
-    task: dict[str, Any], feedback: str | None = None, fault_note: dict[str, Any] | None = None
-) -> Messages:
-    return incident_researcher_messages(task, "check_metrics", feedback, fault_note)
-
-
-def inspect_deploys_messages(
-    task: dict[str, Any], feedback: str | None = None, fault_note: dict[str, Any] | None = None
-) -> Messages:
-    return incident_researcher_messages(task, "inspect_deploys", feedback, fault_note)
-
-
 def triage_plan_messages(
     task: dict[str, Any],
     findings: dict[str, Any],
@@ -364,8 +344,6 @@ def incident_verifier_messages(task: dict[str, Any], kind: str, evidence: Any, i
 
 
 def ecommerce_request_text(task: dict[str, Any]) -> str:
-    if task.get("request_override"):
-        return task["request_override"]
     return (
         f"Fulfill order {task['order_id']} for SKU {task['sku']} (unit price {task['unit_cents']} cents), "
         f"promo code {task['promo_code']}, shipping to ZIP {task['dest_zip']}, customer {task['customer_email']}. "

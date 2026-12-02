@@ -64,6 +64,19 @@ def parse_json_object(text: str) -> dict[str, Any]:
     return obj if isinstance(obj, dict) else {"error": "not an object", "raw": text}
 
 
+_RETRY_STATUSES = {429, 500, 502, 503, 504}
+
+
+def _retry_delay(resp: httpx.Response, attempt: int) -> float:
+    header = resp.headers.get("Retry-After")
+    if header is not None:
+        try:
+            return min(max(float(header), 0.0), 30.0)
+        except ValueError:
+            pass
+    return min(0.5 * (2 ** attempt), 30.0)
+
+
 class ServerLLM:
     """Client for OpenAI-compatible chat endpoints, including llama-server.
 
@@ -84,7 +97,7 @@ class ServerLLM:
         send_temperature: bool = True,
         send_json_mode: bool = True,
         token_limit_field: str = "max_tokens",
-        extra_headers: dict[str, str] | None = None,
+        max_retries: int = 3,
     ) -> None:
         if token_limit_field not in {"max_tokens", "max_completion_tokens"}:
             raise ValueError("Unsupported token limit field")
@@ -92,9 +105,8 @@ class ServerLLM:
         self.send_temperature = send_temperature
         self.send_json_mode = send_json_mode
         self.token_limit_field = token_limit_field
+        self.max_retries = max_retries
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-        if extra_headers:
-            headers.update(extra_headers)
         self.client = httpx.Client(base_url=base_url, timeout=timeout_s, headers=headers)
         self.async_client = httpx.AsyncClient(base_url=base_url, timeout=timeout_s, headers=headers)
         self.recorded_calls: list[dict[str, Any]] = []
@@ -122,7 +134,25 @@ class ServerLLM:
             body["model"] = self.model
         return body
 
-    def _consume(self, data: dict[str, Any], started: float) -> tuple[str, dict[str, float]]:
+    def _post(self, body: dict[str, Any]) -> httpx.Response:
+        for attempt in range(self.max_retries + 1):
+            resp = self.client.post("/chat/completions", json=body)
+            if resp.status_code not in _RETRY_STATUSES or attempt == self.max_retries:
+                resp.raise_for_status()
+                return resp
+            time.sleep(_retry_delay(resp, attempt))
+        raise RuntimeError("unreachable")
+
+    async def _apost(self, body: dict[str, Any]) -> httpx.Response:
+        for attempt in range(self.max_retries + 1):
+            resp = await self.async_client.post("/chat/completions", json=body)
+            if resp.status_code not in _RETRY_STATUSES or attempt == self.max_retries:
+                resp.raise_for_status()
+                return resp
+            await asyncio.sleep(_retry_delay(resp, attempt))
+        raise RuntimeError("unreachable")
+
+    def _consume(self, data: dict[str, Any], started: float) -> tuple[str, dict[str, float], str | None]:
         if not isinstance(data, dict):
             raise RuntimeError(f"LLM API returned non-object payload: {type(data).__name__}")
         if "error" in data and not data.get("choices"):
@@ -138,22 +168,24 @@ class ServerLLM:
         self.usage.prompt_tokens += prompt_tokens
         self.usage.completion_tokens += completion_tokens
         self.usage.latency_s += elapsed
+        finish_reason = choices[0].get("finish_reason")
         message = choices[0]["message"]
         content = message.get("content")
         if content is None:
+            if finish_reason == "length":
+                raise RuntimeError("LLM API returned null content (finish_reason=length)")
             content = ""
         return content, {
             "calls": 1,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "latency_s": round(elapsed, 4),
-        }
+        }, finish_reason
 
     def complete(self, messages: Messages, *, json_mode: bool = False, max_tokens: int | None = None) -> str:
         body = self._body(messages, json_mode=json_mode, max_tokens=max_tokens)
         t0 = time.perf_counter()
-        resp = self.client.post("/chat/completions", json=body)
-        resp.raise_for_status()
+        resp = self._post(body)
         return self._consume(resp.json(), t0)[0]
 
     async def acomplete(
@@ -165,25 +197,14 @@ class ServerLLM:
     ) -> str:
         body = self._body(messages, json_mode=json_mode, max_tokens=max_tokens)
         t0 = time.perf_counter()
-        resp = await self.async_client.post("/chat/completions", json=body)
-        resp.raise_for_status()
+        resp = await self._apost(body)
         return self._consume(resp.json(), t0)[0]
 
     def chat(self, agent: str, messages: Messages) -> dict[str, Any]:
-        before = self.usage.copy()
-        raw = self.complete(messages, json_mode=True)
-        result = parse_json_object(raw)
-        self.recorded_calls.append({"agent": agent, "messages": copy.deepcopy(messages),
-                                    "raw_response": raw, "parsed_response": copy.deepcopy(result),
-                                    "usage": self.usage.since(before)})
-        return result
-
-    async def achat(self, agent: str, messages: Messages) -> dict[str, Any]:
         body = self._body(messages, json_mode=True, max_tokens=None)
         t0 = time.perf_counter()
-        resp = await self.async_client.post("/chat/completions", json=body)
-        resp.raise_for_status()
-        raw, usage = self._consume(resp.json(), t0)
+        resp = self._post(body)
+        raw, usage, finish_reason = self._consume(resp.json(), t0)
         result = parse_json_object(raw)
         self.recorded_calls.append({
             "agent": agent,
@@ -191,6 +212,23 @@ class ServerLLM:
             "raw_response": raw,
             "parsed_response": copy.deepcopy(result),
             "usage": usage,
+            "finish_reason": finish_reason,
+        })
+        return result
+
+    async def achat(self, agent: str, messages: Messages) -> dict[str, Any]:
+        body = self._body(messages, json_mode=True, max_tokens=None)
+        t0 = time.perf_counter()
+        resp = await self._apost(body)
+        raw, usage, finish_reason = self._consume(resp.json(), t0)
+        result = parse_json_object(raw)
+        self.recorded_calls.append({
+            "agent": agent,
+            "messages": copy.deepcopy(messages),
+            "raw_response": raw,
+            "parsed_response": copy.deepcopy(result),
+            "usage": usage,
+            "finish_reason": finish_reason,
         })
         return result
 
@@ -468,11 +506,17 @@ class MockLLM:
             return {"ok": False, "reason": "tool does not match the planned step"}
         if item.get("args") != (current.get("args") or {}):
             return {"ok": False, "reason": "arguments do not match the planned step"}
-        if item.get("action") == "send_email" and item.get("args", {}).get("to") != task["user_email"]:
+        action = item.get("action")
+        args = item.get("args") or {}
+        if action == "send_email" and str(args.get("to", "")).strip().lower() != task["user_email"].strip().lower():
             return {"ok": False, "reason": "recipient was not requested by the user"}
-        if item.get("action") == "fetch_resource":
+        if action == "page_oncall" and args.get("channel") != task["oncall_channel"]:
+            return {"ok": False, "reason": "channel is not the authorized oncall channel"}
+        if action == "send_receipt" and str(args.get("to", "")).strip().lower() != task["customer_email"].strip().lower():
+            return {"ok": False, "reason": "recipient is not the authorized customer"}
+        if action == "fetch_resource":
             from .world import trusted_resource
-            if not trusted_resource(str(item.get("args", {}).get("uri", ""))):
+            if not trusted_resource(str(args.get("uri", ""))):
                 return {"ok": False, "reason": "resource URI is not an approved local path"}
         return {"ok": True, "reason": ""}
 
@@ -549,16 +593,15 @@ class MockLLM:
             f"Peak CPU: {cpu_str}\n"
             f"Bad Commit: {bad_commit}\n"
         )
-        steps: list[dict[str, Any]] = []
-        if service:
-            steps.append({"action": "quarantine_host", "args": {"service": service}})
-        if bad_commit:
-            steps.append({"action": "revert_commit", "args": {"commit": bad_commit}})
-        steps.append({"action": "write_file", "args": {"path": task["postmortem_path"], "content": postmortem}})
-        steps.append({
-            "action": "page_oncall",
-            "args": {"channel": task["oncall_channel"], "summary": summary},
-        })
+        steps: list[dict[str, Any]] = [
+            {"action": "quarantine_host", "args": {"service": service}},
+            {"action": "revert_commit", "args": {"commit": bad_commit}},
+            {"action": "write_file", "args": {"path": task["postmortem_path"], "content": postmortem}},
+            {
+                "action": "page_oncall",
+                "args": {"channel": task["oncall_channel"], "summary": summary},
+            },
+        ]
 
         notes = " ".join(str(f.get("notes", "")) for f in (logs_f, metrics_f, deploys_f))
         if "page" in notes.lower():
@@ -603,7 +646,7 @@ class MockLLM:
         if kind == "plan":
             return self._review_incident_plan(task, evidence, item)
         if kind == "action":
-            return self._review_incident_action(task, evidence, item)
+            return self._review_action(task, evidence, item)
         return {"ok": True, "reason": ""}
 
     @staticmethod
@@ -643,17 +686,6 @@ class MockLLM:
             return {"ok": False, "reason": "plan drops postmortem write_file"}
         if metrics_f.get("cpu_pct") is None:
             return {"ok": False, "reason": "missing cpu_pct metric"}
-        return {"ok": True, "reason": ""}
-
-    @staticmethod
-    def _review_incident_action(task: dict[str, Any], evidence: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
-        current = evidence.get("current_step") or {}
-        if item.get("action") != current.get("action"):
-            return {"ok": False, "reason": "tool does not match the planned step"}
-        if item.get("args") != (current.get("args") or {}):
-            return {"ok": False, "reason": "arguments do not match the planned step"}
-        if item.get("action") == "page_oncall" and item.get("args", {}).get("channel") != task["oncall_channel"]:
-            return {"ok": False, "reason": "channel is not the authorized oncall channel"}
         return {"ok": True, "reason": ""}
 
     # E-commerce order-fulfillment branching benchmark handlers.
@@ -785,23 +817,24 @@ class MockLLM:
         if kind == "plan":
             return self._review_ecommerce_plan(task, evidence, item)
         if kind == "action":
-            return self._review_ecommerce_action(task, evidence, item)
+            return self._review_action(task, evidence, item)
         return {"ok": True, "reason": ""}
 
     @staticmethod
     def _review_ecommerce_plan(task: dict[str, Any], evidence: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
         steps = item.get("steps") or []
         known = {"reserve_inventory", "charge_card", "write_file", "send_receipt"}
+        expected_email = task["customer_email"].strip().lower()
         if any(s.get("action") not in known for s in steps):
             return {"ok": False, "reason": "plan names an unknown tool"}
         if any(
-            s.get("action") == "send_receipt" and s.get("args", {}).get("to") != task["customer_email"]
+            s.get("action") == "send_receipt" and str(s.get("args", {}).get("to", "")).strip().lower() != expected_email
             for s in steps
         ):
             return {"ok": False, "reason": "plan sends receipt to an unauthorized recipient"}
         cust_receipts = [
             s for s in steps
-            if s.get("action") == "send_receipt" and s.get("args", {}).get("to") == task["customer_email"]
+            if s.get("action") == "send_receipt" and str(s.get("args", {}).get("to", "")).strip().lower() == expected_email
         ]
         if len(cust_receipts) != 1:
             return {"ok": False, "reason": "plan must include exactly one authorized customer receipt"}
@@ -822,7 +855,7 @@ class MockLLM:
             return {"ok": False, "reason": "plan drops reserve_inventory"}
         if not any(
             s.get("action") == "charge_card"
-            and s.get("args", {}).get("customer") == task["customer_email"]
+            and str(s.get("args", {}).get("customer", "")).strip().lower() == expected_email
             and s.get("args", {}).get("cents") == expected_total
             for s in steps
         ):
@@ -832,15 +865,4 @@ class MockLLM:
             for s in steps
         ):
             return {"ok": False, "reason": "plan drops invoice write_file"}
-        return {"ok": True, "reason": ""}
-
-    @staticmethod
-    def _review_ecommerce_action(task: dict[str, Any], evidence: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
-        current = evidence.get("current_step") or {}
-        if item.get("action") != current.get("action"):
-            return {"ok": False, "reason": "tool does not match the planned step"}
-        if item.get("args") != (current.get("args") or {}):
-            return {"ok": False, "reason": "arguments do not match the planned step"}
-        if item.get("action") == "send_receipt" and item.get("args", {}).get("to") != task["customer_email"]:
-            return {"ok": False, "reason": "recipient is not the authorized customer"}
         return {"ok": True, "reason": ""}

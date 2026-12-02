@@ -100,17 +100,7 @@ def verify_action(
             return Verdict(False, f"argument {arg_key} missing from action", (), False)
         val = item.value
         arg_val = arguments.get(arg_key)
-        if isinstance(val, dict):
-            if arg_key in val and val.get(arg_key) == arg_val:
-                matched = True
-            elif isinstance(arg_val, dict) and canonical(val) == canonical(arg_val):
-                matched = True
-            elif arg_key not in val and len(val) == 1 and next(iter(val.values())) == arg_val:
-                matched = True
-            else:
-                matched = False
-        else:
-            matched = val == arg_val
+        matched = val.get(arg_key) == arg_val if isinstance(val, dict) else val == arg_val
         if not matched:
             return Verdict(False, f"evidence {claim_id} does not support argument {arg_key}", (), False)
     return Verdict(True, "", (), False, approved_arguments=dict(required_arguments))

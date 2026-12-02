@@ -837,13 +837,10 @@ class AgentRecSagaMethod(RecoveryMethod):
                 wrapped_comp = self._wrapped_tools[comp_tool]
                 comp_res = None
                 comp_err: Exception | None = None
-                for _attempt in range(2):
-                    try:
-                        comp_res = wrapped_comp(**comp_kwargs)
-                        comp_err = None
-                        break
-                    except Exception as exc:
-                        comp_err = exc
+                try:
+                    comp_res = wrapped_comp(**comp_kwargs)
+                except Exception as exc:
+                    comp_err = exc
                 if comp_err is None:
                     entry["compensated"] = True
                     self.compensations_executed.append(comp_tool)
@@ -977,7 +974,11 @@ class AgentRecSagaMethod(RecoveryMethod):
                                 "compensated": False,
                             })
                             return reconciled
-                        self._rollback(task)
+                        done = self._rollback(task)
+                        if done:
+                            raise RuntimeError(
+                                f"{retry_err} [agentrec_saga compensated: {', '.join(done)}]"
+                            ) from retry_err
                         raise retry_err
                 else:
                     self.probes_unknown += 1
@@ -992,10 +993,18 @@ class AgentRecSagaMethod(RecoveryMethod):
                                 producer=step,
                                 faulty=True,
                             )
-                            self._rollback(task)
+                            done = self._rollback(task)
+                            if done:
+                                raise RuntimeError(
+                                    f"{retry_err} [agentrec_saga compensated: {', '.join(done)}]"
+                                ) from retry_err
                             raise retry_err
                     else:
-                        self._rollback(task)
+                        done = self._rollback(task)
+                        if done:
+                            raise RuntimeError(
+                                f"{error} [agentrec_saga compensated: {', '.join(done)}]"
+                            ) from error
                         raise error
 
             reconciled_flag = bool(isinstance(result, dict) and result.get("idempotent_replay"))

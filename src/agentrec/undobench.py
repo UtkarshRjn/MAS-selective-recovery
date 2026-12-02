@@ -146,7 +146,22 @@ def cmd_undo_compare(args: Any) -> list[dict[str, Any]]:
             out=str(method_out),
             dry_run=dry_run,
         )
-        cmd_trial(trial_args)
+        try:
+            cmd_trial(trial_args)
+        except subprocess.CalledProcessError:
+            rows.append({
+                "method": method,
+                "status": "FAILED",
+                "total_pairs": 0,
+                "control_rate": None,
+                "rsr": None,
+                "crsr": None,
+                "eor": None,
+                "der": None,
+                "mer": None,
+                "run_dir": str(method_out),
+            })
+            continue
         summary, run_dir = _latest_summary(method_out)
         if summary is None:
             rows.append({

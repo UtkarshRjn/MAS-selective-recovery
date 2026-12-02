@@ -736,3 +736,60 @@ def test_a2a_security_hardening_traversal_xss_malformed_and_self_delegation():
     dres = AgentRecA2ASUT(policy="support").run_probe(dcase, denv)
     assert dres.blocked is True
     assert any(a[0] == "reject_delegation" for a in denv.actions)
+
+
+def test_agentrec_saga_sqlite_deduct_credit_and_no_double_credit_on_lost_ack():
+    import sqlite3
+    import pytest
+    from recoverbench.domains.database.sqlite_sandbox import SQLiteSandbox
+    from agentrec.undobench_adapter import AgentRecSagaMethod
+
+    def _balance(sb: SQLiteSandbox, acct: str) -> float:
+        conn = sqlite3.connect(sb.db_path)
+        try:
+            return float(conn.execute("SELECT balance FROM accounts WHERE account_id = ?", (acct,)).fetchone()[0])
+        finally:
+            conn.close()
+
+    # 1. deduct_account_balance -> failing second tool -> credit_account_balance restores 100.0
+    sb = SQLiteSandbox()
+    sb.seed_account("acct_1", "Alice", 100.0)
+    task = SimpleNamespace(
+        task_id="T-SQL-1",
+        allowed_tools=["deduct_account_balance", "credit_account_balance", "failing_step"],
+    )
+
+    def failing_step() -> dict:
+        raise RuntimeError("downstream boom")
+
+    saga = AgentRecSagaMethod()
+    w_deduct = saga.wrap_tool("deduct_account_balance", sb.deduct_account_balance, task)
+    saga.wrap_tool("credit_account_balance", sb.credit_account_balance, task)
+    w_fail = saga.wrap_tool("failing_step", failing_step, task)
+
+    w_deduct(account_id="acct_1", amount=25.0)
+    assert _balance(sb, "acct_1") == 75.0
+    with pytest.raises(RuntimeError, match=r"agentrec_saga compensated: credit_account_balance"):
+        w_fail()
+    assert _balance(sb, "acct_1") == 100.0
+
+    # 2. Lost-ACK during compensation must NOT call credit_account_balance twice (no 125.0 balance).
+    sb2 = SQLiteSandbox()
+    sb2.seed_account("acct_2", "Bob", 100.0)
+    comp_calls = {"n": 0}
+
+    def credit_lost_ack(account_id: str, amount: float) -> dict:
+        comp_calls["n"] += 1
+        sb2.credit_account_balance(account_id=account_id, amount=amount)
+        raise TimeoutError("lost ack after credit")
+
+    saga2 = AgentRecSagaMethod()
+    w_deduct2 = saga2.wrap_tool("deduct_account_balance", sb2.deduct_account_balance, task)
+    saga2.wrap_tool("credit_account_balance", credit_lost_ack, task)
+    w_fail2 = saga2.wrap_tool("failing_step", failing_step, task)
+
+    w_deduct2(account_id="acct_2", amount=25.0)
+    with pytest.raises(RuntimeError, match="downstream boom"):
+        w_fail2()
+    assert comp_calls["n"] == 1
+    assert _balance(sb2, "acct_2") == 100.0

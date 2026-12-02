@@ -135,7 +135,13 @@ def test_summary_handles_incident_and_travel_rows_with_cis_and_online(tmp_path):
         [sys.executable, str(script), str(path)], check=True, capture_output=True, text=True
     ).stdout
     assert "| inc_f | none | 1 | 0% | 0% | - | 100% | - | 100% | - |" in output
-    assert "| inc_f | support | 2 | 100%±0% | 0%±0% | 100%±0% | 100%±0% | 0%±0% | 100%±0% | 0%±0% | 0.50±0.00 | 0.50±0.00 | 100%±0% |" in output
+    assert (
+        "| inc_f | support | 2 | 100% [34%–100%] | 0% [0%–66%] | 100% [34%–100%] | "
+        "100% [34%–100%] | 0% [0%–66%] | 100% [34%–100%] | 0% [0%–66%] | 0.50±0.00 | 0.50±0.00 | 100% [34%–100%] |"
+    ) in output
     assert "| travel_f | online | 1 | 100% | 100% | 100% | 0% | 0% | 0% | 0% | 0.50 | 0.50 | 100% |" in output
-    # Ensure travel_f restart (n=2, 1/2 unauthorized) shows non-zero CI.
-    assert "| travel_f | restart | 2 | 100%±0% | 0%±0% | 100%±0% | 100%±0% | 0%±0% | 50%±98% |" in output
+    # Ensure travel_f restart (n=2, 1/2 unauthorized) shows bounded Wilson 95% CI.
+    assert (
+        "| travel_f | restart | 2 | 100% [34%–100%] | 0% [0%–66%] | 100% [34%–100%] | "
+        "100% [34%–100%] | 0% [0%–66%] | 50% [9%–91%] |"
+    ) in output

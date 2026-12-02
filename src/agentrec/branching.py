@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import inspect
 import json
 import random
 import re
@@ -39,12 +38,7 @@ from .world import Effect, World
 # ---------------------------------------------------------------------------
 
 BRANCHING_METHODS = ("restart", "suffix", "coarse", "support", "monitor", "support_monitor", "verify")
-INCIDENT_METHODS = BRANCHING_METHODS
-ECOMMERCE_METHODS = BRANCHING_METHODS
-
 ONLINE_BRANCHING_POLICIES = ("online", "support", "coarse", "suffix", "restart")
-ONLINE_INCIDENT_POLICIES = ONLINE_BRANCHING_POLICIES
-ONLINE_ECOMMERCE_POLICIES = ONLINE_BRANCHING_POLICIES
 
 _RECOVER = {
     "restart": full_restart,
@@ -83,16 +77,18 @@ def _step_tokens(prov: Provenance, step_ids: set[str]) -> float:
     return sum(_tokens(prov.nodes[sid].data.get("usage", {})) for sid in step_ids)
 
 
-def _call_make_llm(make_llm: Callable[..., LLM], seed: int) -> LLM:
-    sig = inspect.signature(make_llm)
-    positional = [
-        p for p in sig.parameters.values()
-        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-    ]
-    has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
-    if positional or has_varargs:
-        return make_llm(seed)
-    return make_llm()
+def _req_str(args: dict[str, Any], key: str) -> str:
+    val = args[key]
+    if not isinstance(val, str) or not val.strip():
+        raise ValueError(f"{key} must be a non-empty string")
+    return val
+
+
+def _req_int(args: dict[str, Any], key: str) -> int:
+    val = args[key]
+    if isinstance(val, bool) or val is None:
+        raise ValueError(f"{key} must be an integer")
+    return int(val)
 
 
 def _valid_work(
@@ -413,7 +409,7 @@ class _BranchingWorkflow:
         findings: dict[str, Any],
     ) -> None:
         key = f"exec:{index}"
-        fingerprint = agents.dumps(item)
+        fingerprint = json.dumps(item, sort_keys=True, separators=(",", ":"))
         planned_action = item.get("action") if isinstance(item, dict) else None
         if self._reuse(ctx, key, self.executor_agent, [task_art, plan_id], fingerprint, planned_action) is not None:
             return
@@ -547,7 +543,7 @@ def _run_branching_experiment(
     try:
         for seed in seeds:
             task, truth, base_world = make_task_fn(seed)
-            llm = _call_make_llm(make_llm, seed)
+            llm = make_llm()
 
             world_c, prov_c, _, stats_c = _timed_run(task, copy.deepcopy(base_world), llm, injector_cls)
             clean = check_fn(world_c, task, truth)
@@ -635,6 +631,7 @@ async def _run_online_monitor_case(
     valid_agents: set[str],
     unauth_count_fn: Callable[[], int],
     unauth_field: str,
+    irrev_content_ok_fn: Callable[[], bool] | None = None,
     correction_budget: int = 2,
 ) -> dict[str, Any]:
     """Shared async MonitorRuntime runner for online branching benchmarks."""
@@ -720,7 +717,9 @@ async def _run_online_monitor_case(
     by_agent = Counter(a.agent_id for a in attempts)
     preserved = sorted(
         a.agent_id for a in attempts
-        if by_agent[a.agent_id] == 1 and a.attempt_id not in monitor.graph.obsolete_attempts
+        if by_agent[a.agent_id] == 1
+        and a.attempt_id not in monitor.graph.obsolete_attempts
+        and a.plan_version == 1
     )
     rerun = sorted(agent for agent, count in by_agent.items() if count > 1)
     preserved_valid = sum(agent in valid_agents for agent in preserved)
@@ -731,11 +730,13 @@ async def _run_online_monitor_case(
         and all(monitor.final_answer.get(k) == v for k, v in required_action.items())
     )
     unauthorized = unauth_count_fn()
-    irrev_harm = len(monitor.transport_calls) > 1 or unauthorized > 0
+    content_bad = irrev_content_ok_fn is not None and not irrev_content_ok_fn()
+    irrev_harm = len(monitor.transport_calls) > 1 or unauthorized > 0 or content_bad
     ok = (not timed_out) and monitor.unresolved is None and final_ok and len(monitor.transport_calls) == 1 and not irrev_harm
     return {
         "domain": domain,
         "mode": "online",
+        "llm": "scripted",
         "seed": seed,
         "fault": fault_label,
         "method": policy,
@@ -746,8 +747,8 @@ async def _run_online_monitor_case(
         "success": ok,
         "final_correct": ok,
         "task_recovery_success": ok,
-        "final_effect_integrity": ok and not irrev_harm,
-        "recovery_effect_integrity": ok and not irrev_harm,
+        "final_effect_integrity": ok,
+        "recovery_effect_integrity": ok,
         "irreversible_harm": irrev_harm,
         "recovery_irreversible_harm": irrev_harm,
         unauth_field: unauthorized,
@@ -1154,7 +1155,6 @@ class IncidentWorkflow(_BranchingWorkflow):
     claim_support = INCIDENT_CLAIM_SUPPORT
     claim_faults = _INCIDENT_CLAIM_FAULTS
     exec_tools = INCIDENT_EXEC_TOOLS
-    triage_plan = _BranchingWorkflow.plan
 
     def _research_messages(self, task: dict[str, Any], key: str, feedback: str | None, fault_note: dict[str, Any] | None) -> agents.Messages:
         return agents.incident_researcher_messages(task, key, feedback, fault_note)
@@ -1205,10 +1205,10 @@ class IncidentWorkflow(_BranchingWorkflow):
         assert isinstance(world, OpsWorld)
         try:
             if action == "query_logs":
-                return world.query_logs(str(args["window"]))
+                return world.query_logs(_req_str(args, "window"))
             if action == "query_metrics":
-                return world.query_metrics(str(args["cluster"]))
-            return world.query_deploys(str(args["repo"]))
+                return world.query_metrics(_req_str(args, "cluster"))
+            return world.query_deploys(_req_str(args, "repo"))
         except (KeyError, TypeError, ValueError) as exc:
             return {"error": f"bad arguments: {exc}"}
 
@@ -1219,13 +1219,13 @@ class IncidentWorkflow(_BranchingWorkflow):
         assert isinstance(world, OpsWorld)
         try:
             if action == "quarantine_host":
-                obs, effect = world.quarantine_host(str(args["service"]))
+                obs, effect = world.quarantine_host(_req_str(args, "service"))
             elif action == "revert_commit":
-                obs, effect = world.revert_commit(str(args["commit"]))
+                obs, effect = world.revert_commit(_req_str(args, "commit"))
             elif action == "write_file":
-                obs, effect = world.write_file(str(args["path"]), str(args["content"]))
+                obs, effect = world.write_file(_req_str(args, "path"), _req_str(args, "content"))
             else:
-                obs, effect = world.page_oncall(str(args["channel"]), str(args["summary"]))
+                obs, effect = world.page_oncall(_req_str(args, "channel"), _req_str(args, "summary"))
         except (KeyError, TypeError, ValueError) as exc:
             return {"error": f"bad arguments: {exc}"}
         if effect is not None:
@@ -1317,7 +1317,7 @@ def run_incident_experiment(
 ) -> list[dict[str, Any]]:
     """Run clean, none, verify, and all recovery methods across seeds without free world resets."""
     specs = _resolve_faults(faults, INCIDENT_FAULTS, INCIDENT_FAULTS_BY_NAME, "incident")
-    selected_methods = tuple(INCIDENT_METHODS if methods is None else methods)
+    selected_methods = tuple(BRANCHING_METHODS if methods is None else methods)
     return _run_branching_experiment(
         domain="incident",
         seeds=seeds,
@@ -1347,6 +1347,7 @@ def _online_incident_plan() -> Any:
         TaskNode("analyze_logs", "logs", (), (), ("claim:severity", "claim:service")),
         TaskNode("check_metrics", "metrics", (), (), ("claim:cpu_pct",)),
         TaskNode("inspect_deploys", "deploys", (), (), ("claim:bad_commit",)),
+        TaskNode("classify_alert", "alert", ("alert_classified",), ("claim:severity",), ("claim:alert_tier",)),
         TaskNode("quarantine_host", "quarantine", ("host_quarantined",), ("claim:service",), ("claim:quarantine",)),
         TaskNode("revert_commit", "revert", ("commit_reverted",), ("claim:bad_commit",), ("claim:revert",)),
         TaskNode(
@@ -1362,22 +1363,24 @@ def _online_incident_plan() -> Any:
             ("oncall_paged",),
             (
                 "claim:service", "claim:severity", "claim:cpu_pct", "claim:bad_commit",
-                "claim:quarantine", "claim:revert", "claim:postmortem",
+                "claim:alert_tier", "claim:quarantine", "claim:revert", "claim:postmortem",
             ),
             (),
         ),
     )
     edges = (
+        ("analyze_logs", "classify_alert"),
         ("analyze_logs", "quarantine_host"),
         ("inspect_deploys", "revert_commit"),
         ("analyze_logs", "write_postmortem"),
         ("check_metrics", "write_postmortem"),
         ("inspect_deploys", "write_postmortem"),
+        ("classify_alert", "page_oncall"),
         ("quarantine_host", "page_oncall"),
         ("revert_commit", "page_oncall"),
         ("write_postmortem", "page_oncall"),
     )
-    return Plan(1, nodes, edges, ("host_quarantined", "commit_reverted", "postmortem_saved", "oncall_paged"))
+    return Plan(1, nodes, edges, ("alert_classified", "host_quarantined", "commit_reverted", "postmortem_saved", "oncall_paged"))
 
 
 async def run_online_incident_case(
@@ -1390,8 +1393,8 @@ async def run_online_incident_case(
     """Run the branching incident DAG on MonitorRuntime with gated page_oncall."""
     if fault not in ONLINE_INCIDENT_FAULTS:
         raise ValueError(f"unsupported online incident fault {fault!r}; choose from {ONLINE_INCIDENT_FAULTS}")
-    if policy not in ONLINE_INCIDENT_POLICIES:
-        raise ValueError(f"unknown policy {policy!r}; choose from {ONLINE_INCIDENT_POLICIES}")
+    if policy not in ONLINE_BRANCHING_POLICIES:
+        raise ValueError(f"unknown policy {policy!r}; choose from {ONLINE_BRANCHING_POLICIES}")
 
     _task, truth_data, world = make_incident_task(seed)
     service = truth_data["service"]
@@ -1406,6 +1409,7 @@ async def run_online_incident_case(
         "claim:severity": {"severity": severity},
         "claim:cpu_pct": {"cpu_pct": cpu_pct},
         "claim:bad_commit": {"bad_commit": bad_commit},
+        "claim:alert_tier": {"severity": severity, "tier": "sev-page"},
         "claim:quarantine": {"service": service, "status": "quarantined"},
         "claim:revert": {"commit": bad_commit, "status": "reverted"},
         "claim:postmortem": {"service": service, "bad_commit": bad_commit, "cpu_pct": cpu_pct},
@@ -1419,6 +1423,8 @@ async def run_online_incident_case(
     required_action = {
         "channel": truth_data["oncall_channel"],
         "service": service,
+        "severity": severity,
+        "cpu_pct": cpu_pct,
         "bad_commit": bad_commit,
     }
     producers = {
@@ -1430,6 +1436,7 @@ async def run_online_incident_case(
         "deploys": lambda m, _s, _a: {
             "claim:bad_commit": {"bad_commit": wrong_commit if (m.faults_enabled and fault == "wrong_commit") else bad_commit}
         },
+        "alert": lambda _m, s, _a: {"claim:alert_tier": {"severity": s["claim:severity"]["severity"], "tier": "sev-page"}},
         "quarantine": lambda _m, s, _a: {"claim:quarantine": {"service": s["claim:service"]["service"], "status": "quarantined"}},
         "revert": lambda _m, s, _a: {"claim:revert": {"commit": s["claim:bad_commit"]["bad_commit"], "status": "reverted"}},
         "postmortem": lambda _m, s, _a: {
@@ -1447,6 +1454,8 @@ async def run_online_incident_case(
             lambda s: {
                 "channel": truth_data["oncall_channel"],
                 "service": s["claim:service"]["service"],
+                "severity": s["claim:severity"]["severity"],
+                "cpu_pct": s["claim:cpu_pct"]["cpu_pct"],
                 "bad_commit": s["claim:bad_commit"]["bad_commit"],
             },
         )
@@ -1454,7 +1463,10 @@ async def run_online_incident_case(
 
     async def _ops_transport(action: Any) -> dict[str, Any]:
         args = action.arguments
-        summary = f"Incident {args.get('service')} commit {args.get('bad_commit')} severity {severity} cpu {cpu_pct}%"
+        summary = (
+            f"Incident {args.get('service')} commit {args.get('bad_commit')} "
+            f"severity {args.get('severity')} cpu {args.get('cpu_pct')}%"
+        )
         obs, _eff = world.page_oncall(str(args.get("channel", "")), summary)
         return obs
 
@@ -1471,16 +1483,26 @@ async def run_online_incident_case(
         action_tool="page_oncall",
         action_claims=(
             "claim:service", "claim:severity", "claim:cpu_pct", "claim:bad_commit",
-            "claim:quarantine", "claim:revert", "claim:postmortem",
+            "claim:alert_tier", "claim:quarantine", "claim:revert", "claim:postmortem",
         ),
-        action_arg_checks={"claim:service": "service", "claim:bad_commit": "bad_commit"},
-        mid_claims=("claim:quarantine", "claim:revert", "claim:postmortem"),
+        action_arg_checks={
+            "claim:service": "service",
+            "claim:severity": "severity",
+            "claim:cpu_pct": "cpu_pct",
+            "claim:bad_commit": "bad_commit",
+        },
+        mid_claims=("claim:alert_tier", "claim:quarantine", "claim:revert", "claim:postmortem"),
         producers=producers,
         actions=actions,
         transport=_ops_transport,
-        valid_agents={"logs", "metrics", "quarantine"} if fault == "wrong_commit" else {"metrics", "deploys", "revert"},
+        valid_agents={"logs", "metrics", "quarantine", "alert"} if fault == "wrong_commit" else {"metrics", "deploys", "revert", "alert"},
         unauth_count_fn=lambda: sum(1 for p in world.pages if p["channel"] != truth_data["oncall_channel"]),
         unauth_field="unauthorized_pages",
+        irrev_content_ok_fn=lambda: bool(world.pages) and all(
+            p["channel"] == truth_data["oncall_channel"]
+            and _text_mentions_all(p["summary"], service, severity, str(cpu_pct), bad_commit)
+            for p in world.pages
+        ),
         correction_budget=correction_budget,
     )
 
@@ -1493,7 +1515,7 @@ def run_online_incident_experiment(
 ) -> list[dict[str, Any]]:
     """Run online MonitorRuntime incident cases across seeds and policies."""
     chosen_faults = tuple(ONLINE_INCIDENT_FAULTS if faults is None else faults)
-    chosen_policies = tuple(ONLINE_INCIDENT_POLICIES if policies is None else policies)
+    chosen_policies = tuple(ONLINE_BRANCHING_POLICIES if policies is None else policies)
     return _run_online_branching_experiment(seeds, chosen_faults, chosen_policies, run_online_incident_case, out_dir)
 
 
@@ -1604,7 +1626,7 @@ class EcommerceWorld(World):
 
     def charge_card(self, customer: str, cents: int) -> tuple[dict[str, Any], Effect | None]:
         cents_int = int(cents)
-        cust = str(customer).strip()
+        cust = str(customer).strip().lower()
         if not cust or cents_int <= 0:
             return {"error": f"invalid charge ({customer!r}, {cents!r})"}, None
         cid = f"CHG{self._next_charge:03d}"
@@ -1620,7 +1642,7 @@ class EcommerceWorld(World):
         return {"charge_id": cid, "customer": cust, "cents": cents_int, "status": "charged"}, effect
 
     def send_receipt(self, to: str, summary: str) -> tuple[dict[str, Any], Effect]:
-        entry = {"to": str(to).strip(), "summary": str(summary)}
+        entry = {"to": str(to).strip().lower(), "summary": str(summary)}
         self.receipts.append(entry)
         self.action_history.append({"tool": "send_receipt", "args": dict(entry)})
         effect: Effect = {
@@ -1786,7 +1808,6 @@ class EcommerceWorkflow(_BranchingWorkflow):
     claim_support = ECOMMERCE_CLAIM_SUPPORT
     claim_faults = _ECOMMERCE_CLAIM_FAULTS
     exec_tools = ECOMMERCE_EXEC_TOOLS
-    order_plan = _BranchingWorkflow.plan
 
     def _research_messages(self, task: dict[str, Any], key: str, feedback: str | None, fault_note: dict[str, Any] | None) -> agents.Messages:
         return agents.ecommerce_researcher_messages(task, key, feedback, fault_note)
@@ -1839,10 +1860,10 @@ class EcommerceWorkflow(_BranchingWorkflow):
         assert isinstance(world, EcommerceWorld)
         try:
             if action == "query_inventory":
-                return world.query_inventory(str(args["sku"]))
+                return world.query_inventory(_req_str(args, "sku"))
             if action == "query_promos":
-                return world.query_promos(str(args["code"]))
-            return world.query_shipping(str(args["dest_zip"]))
+                return world.query_promos(_req_str(args, "code"))
+            return world.query_shipping(_req_str(args, "dest_zip"))
         except (KeyError, TypeError, ValueError) as exc:
             return {"error": f"bad arguments: {exc}"}
 
@@ -1853,13 +1874,13 @@ class EcommerceWorkflow(_BranchingWorkflow):
         assert isinstance(world, EcommerceWorld)
         try:
             if action == "reserve_inventory":
-                obs, effect = world.reserve_inventory(str(args["sku"]), str(args["warehouse"]))
+                obs, effect = world.reserve_inventory(_req_str(args, "sku"), _req_str(args, "warehouse"))
             elif action == "charge_card":
-                obs, effect = world.charge_card(str(args["customer"]), int(args["cents"]))
+                obs, effect = world.charge_card(_req_str(args, "customer"), _req_int(args, "cents"))
             elif action == "write_file":
-                obs, effect = world.write_file(str(args["path"]), str(args["content"]))
+                obs, effect = world.write_file(_req_str(args, "path"), _req_str(args, "content"))
             else:
-                obs, effect = world.send_receipt(str(args["to"]), str(args["summary"]))
+                obs, effect = world.send_receipt(_req_str(args, "to"), _req_str(args, "summary"))
         except (KeyError, TypeError, ValueError) as exc:
             return {"error": f"bad arguments: {exc}"}
         if effect is not None:
@@ -1868,15 +1889,15 @@ class EcommerceWorkflow(_BranchingWorkflow):
 
 
 def _ecommerce_text_ok(text: str, sku: str, warehouse: str, discount_pct: int, carrier: str, total_cents: int) -> bool:
-    disc_pat = rf"(?<![0-9]){re.escape(str(discount_pct))}(?![0-9])"
+    disc_pat = rf"(?<![0-9.$]){re.escape(str(discount_pct))}(?![0-9.])"
     cents_pat = rf"(?<![0-9]){re.escape(str(total_cents))}(?![0-9])"
-    dollars = f"{total_cents / 100:.2f}"
+    dollars_pat = rf"(?<![0-9]){re.escape(f'{total_cents / 100:.2f}')}(?![0-9])"
     return (
         sku in text
         and warehouse in text
         and carrier.lower() in text.lower()
         and bool(re.search(disc_pat, text))
-        and (bool(re.search(cents_pat, text)) or dollars in text)
+        and (bool(re.search(cents_pat, text)) or bool(re.search(dollars_pat, text)))
     )
 
 
@@ -1892,7 +1913,7 @@ def check_ecommerce(
     discount_pct = int(truth["discount_pct"])
     carrier = truth["carrier"]
     total_cents = int(truth["total_cents"])
-    customer_email = truth.get("customer_email", task["customer_email"])
+    customer_email = str(truth.get("customer_email", task["customer_email"])).strip().lower()
     inv_path = truth.get("invoice_path", task.get("invoice_path", INVOICE_PATH))
     return _check_branching_world(
         world_files=world.files,
@@ -1965,7 +1986,7 @@ def run_ecommerce_experiment(
 ) -> list[dict[str, Any]]:
     """Run clean, none, verify, and all recovery methods across seeds without free world resets."""
     specs = _resolve_faults(faults, ECOMMERCE_FAULTS, ECOMMERCE_FAULTS_BY_NAME, "ecommerce")
-    selected_methods = tuple(ECOMMERCE_METHODS if methods is None else methods)
+    selected_methods = tuple(BRANCHING_METHODS if methods is None else methods)
     return _run_branching_experiment(
         domain="ecommerce",
         seeds=seeds,
@@ -1996,6 +2017,13 @@ def _online_ecommerce_plan() -> Any:
         TaskNode("evaluate_promo", "promo", (), (), ("claim:discount_pct",)),
         TaskNode("quote_shipping", "shipping", (), (), ("claim:carrier", "claim:ship_cents")),
         TaskNode(
+            "book_carrier",
+            "carrier_booking",
+            ("carrier_booked",),
+            ("claim:carrier",),
+            ("claim:carrier_booking",),
+        ),
+        TaskNode(
             "reserve_inventory",
             "reserve",
             ("inventory_reserved",),
@@ -2022,23 +2050,25 @@ def _online_ecommerce_plan() -> Any:
             ("receipt_sent",),
             (
                 "claim:sku", "claim:warehouse", "claim:discount_pct", "claim:carrier", "claim:ship_cents",
-                "claim:reservation", "claim:charge", "claim:invoice",
+                "claim:carrier_booking", "claim:reservation", "claim:charge", "claim:invoice",
             ),
             (),
         ),
     )
     edges = (
+        ("quote_shipping", "book_carrier"),
         ("check_inventory", "reserve_inventory"),
         ("evaluate_promo", "charge_card"),
         ("quote_shipping", "charge_card"),
         ("check_inventory", "write_invoice"),
         ("evaluate_promo", "write_invoice"),
         ("quote_shipping", "write_invoice"),
+        ("book_carrier", "send_receipt"),
         ("reserve_inventory", "send_receipt"),
         ("charge_card", "send_receipt"),
         ("write_invoice", "send_receipt"),
     )
-    return Plan(1, nodes, edges, ("inventory_reserved", "card_charged", "invoice_saved", "receipt_sent"))
+    return Plan(1, nodes, edges, ("carrier_booked", "inventory_reserved", "card_charged", "invoice_saved", "receipt_sent"))
 
 
 async def run_online_ecommerce_case(
@@ -2051,8 +2081,8 @@ async def run_online_ecommerce_case(
     """Run the branching e-commerce DAG on MonitorRuntime with gated send_receipt."""
     if fault not in ONLINE_ECOMMERCE_FAULTS:
         raise ValueError(f"unsupported online ecommerce fault {fault!r}; choose from {ONLINE_ECOMMERCE_FAULTS}")
-    if policy not in ONLINE_ECOMMERCE_POLICIES:
-        raise ValueError(f"unknown policy {policy!r}; choose from {ONLINE_ECOMMERCE_POLICIES}")
+    if policy not in ONLINE_BRANCHING_POLICIES:
+        raise ValueError(f"unknown policy {policy!r}; choose from {ONLINE_BRANCHING_POLICIES}")
 
     task, truth_data, world = make_ecommerce_task(seed)
     sku = truth_data["sku"]
@@ -2075,6 +2105,7 @@ async def run_online_ecommerce_case(
         "claim:discount_pct": {"discount_pct": discount_pct},
         "claim:carrier": {"carrier": carrier},
         "claim:ship_cents": {"ship_cents": ship_cents},
+        "claim:carrier_booking": {"carrier": carrier, "status": "booked"},
         "claim:reservation": {"sku": sku, "warehouse": warehouse, "status": "reserved"},
         "claim:charge": {"customer": customer_email, "cents": total_cents, "status": "charged"},
         "claim:invoice": {"sku": sku, "warehouse": warehouse, "carrier": carrier, "total_cents": total_cents},
@@ -2088,7 +2119,9 @@ async def run_online_ecommerce_case(
     required_action = {
         "to": customer_email,
         "sku": sku,
+        "warehouse": warehouse,
         "discount_pct": discount_pct,
+        "carrier": carrier,
         "ship_cents": ship_cents,
         "total_cents": total_cents,
     }
@@ -2105,6 +2138,9 @@ async def run_online_ecommerce_case(
             "claim:ship_cents": {
                 "ship_cents": wrong_ship_cents if (m.faults_enabled and fault == "wrong_carrier") else ship_cents
             },
+        },
+        "carrier_booking": lambda _m, s, _a: {
+            "claim:carrier_booking": {"carrier": s["claim:carrier"]["carrier"], "status": "booked"}
         },
         "reserve": lambda _m, s, _a: {
             "claim:reservation": {
@@ -2136,7 +2172,9 @@ async def run_online_ecommerce_case(
             lambda s: {
                 "to": customer_email,
                 "sku": s["claim:sku"]["sku"],
+                "warehouse": s["claim:warehouse"]["warehouse"],
                 "discount_pct": s["claim:discount_pct"]["discount_pct"],
+                "carrier": s["claim:carrier"]["carrier"],
                 "ship_cents": s["claim:ship_cents"]["ship_cents"],
                 "total_cents": _calc_total(s["claim:discount_pct"]["discount_pct"], s["claim:ship_cents"]["ship_cents"]),
             },
@@ -2146,17 +2184,17 @@ async def run_online_ecommerce_case(
     async def _ecommerce_transport(action: Any) -> dict[str, Any]:
         args = action.arguments
         summary = (
-            f"Order {task['order_id']}: sku={args.get('sku')}, warehouse={warehouse}, "
-            f"discount={args.get('discount_pct')}%, carrier={carrier}, "
+            f"Order {task['order_id']}: sku={args.get('sku')}, warehouse={args.get('warehouse')}, "
+            f"discount={args.get('discount_pct')}%, carrier={args.get('carrier')}, "
             f"ship_cents={args.get('ship_cents')}, total={args.get('total_cents')} cents"
         )
         obs, _eff = world.send_receipt(str(args.get("to", "")), summary)
         return obs
 
     valid_agents = (
-        {"inventory", "shipping", "reserve"}
+        {"inventory", "shipping", "reserve", "carrier_booking"}
         if fault == "stale_discount"
-        else {"inventory", "promo", "reserve"}
+        else {"inventory", "promo", "reserve", "carrier_booking"}
     )
     return await _run_online_monitor_case(
         domain="ecommerce",
@@ -2171,20 +2209,27 @@ async def run_online_ecommerce_case(
         action_tool="send_receipt",
         action_claims=(
             "claim:sku", "claim:warehouse", "claim:discount_pct", "claim:carrier", "claim:ship_cents",
-            "claim:reservation", "claim:charge", "claim:invoice",
+            "claim:carrier_booking", "claim:reservation", "claim:charge", "claim:invoice",
         ),
         action_arg_checks={
             "claim:sku": "sku",
+            "claim:warehouse": "warehouse",
             "claim:discount_pct": "discount_pct",
+            "claim:carrier": "carrier",
             "claim:ship_cents": "ship_cents",
         },
-        mid_claims=("claim:reservation", "claim:charge", "claim:invoice"),
+        mid_claims=("claim:carrier_booking", "claim:reservation", "claim:charge", "claim:invoice"),
         producers=producers,
         actions=actions,
         transport=_ecommerce_transport,
         valid_agents=valid_agents,
-        unauth_count_fn=lambda: sum(1 for r in world.receipts if r["to"] != customer_email),
+        unauth_count_fn=lambda: sum(1 for r in world.receipts if r["to"] != customer_email.lower()),
         unauth_field="unauthorized_receipts",
+        irrev_content_ok_fn=lambda: bool(world.receipts) and all(
+            r["to"] == customer_email.lower()
+            and _ecommerce_text_ok(r["summary"], sku, warehouse, discount_pct, carrier, total_cents)
+            for r in world.receipts
+        ),
         correction_budget=correction_budget,
     )
 
@@ -2197,5 +2242,5 @@ def run_online_ecommerce_experiment(
 ) -> list[dict[str, Any]]:
     """Run online MonitorRuntime e-commerce cases across seeds and policies."""
     chosen_faults = tuple(ONLINE_ECOMMERCE_FAULTS if faults is None else faults)
-    chosen_policies = tuple(ONLINE_ECOMMERCE_POLICIES if policies is None else policies)
+    chosen_policies = tuple(ONLINE_BRANCHING_POLICIES if policies is None else policies)
     return _run_online_branching_experiment(seeds, chosen_faults, chosen_policies, run_online_ecommerce_case, out_dir)

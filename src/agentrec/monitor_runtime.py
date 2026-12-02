@@ -208,7 +208,7 @@ class MonitorRuntime:
     async def stop(self) -> None:
         async with self.lock:
             self.settled = True
-            notify_keys = ["progress"] + [f"action:{aid}" for aid in self.actions]
+            notify_keys = ["progress", *self.conditions.keys()]
         await self._notify(notify_keys)
         if self._background:
             await asyncio.gather(*list(self._background), return_exceptions=True)
@@ -306,6 +306,10 @@ class MonitorRuntime:
         versions = [
             item for item in self.graph.versions(claim_id)
             if item.verification_status != EvidenceStatus.INVALID
+            and not (
+                item.verification_status != EvidenceStatus.VERIFIED
+                and item.producer_attempt in self.graph.obsolete_attempts
+            )
         ]
         if verified_only:
             versions = [item for item in versions if item.verification_status == EvidenceStatus.VERIFIED]
@@ -531,7 +535,6 @@ class MonitorRuntime:
         self.final_answer = dict(self.required_action)
         self.settled = True
         self.graph.record("final_released", self.recovery_id, {"action_id": action.action_id})
-        self.graph.record("final_released", self.recovery_id, {"action_id": action.action_id})
 
     def _latest_verified_locked(self, claim_id: str) -> Evidence | None:
         live = [
@@ -586,10 +589,17 @@ class MonitorRuntime:
             async with cond:
                 while True:
                     async with self.lock:
-                        if attempt_id in self.graph.obsolete_attempts:
+                        if self.settled or attempt_id in self.graph.obsolete_attempts:
                             return False
                         evidence = self.graph.get(ref)
-                        if evidence is None or evidence.verification_status == EvidenceStatus.INVALID:
+                        if (
+                            evidence is None
+                            or evidence.verification_status == EvidenceStatus.INVALID
+                            or (
+                                evidence.verification_status != EvidenceStatus.VERIFIED
+                                and evidence.producer_attempt in self.graph.obsolete_attempts
+                            )
+                        ):
                             return False
                         if evidence.verification_status == EvidenceStatus.VERIFIED:
                             break
@@ -889,11 +899,15 @@ class MonitorRuntime:
                 revised = apply_revision(self.plan, message)
             except PlanError as exc:
                 return _Handled({"accepted": False, "reason": str(exc)}, ["progress"])
-            self._switch_plan_locked(revised, message)
-            notifies = ["progress", *(f"action:{action_id}" for action_id in self.actions)]
+            dropped_claims = self._switch_plan_locked(revised, message)
+            notifies = [
+                "progress",
+                *(f"action:{action_id}" for action_id in self.actions),
+                *(f"evidence:{claim_id}" for claim_id in dropped_claims),
+            ]
             return _Handled({"accepted": True, "version": revised.version}, notifies)
 
-    def _switch_plan_locked(self, revised: Plan, message: PlanRevisionProposed) -> None:
+    def _switch_plan_locked(self, revised: Plan, message: PlanRevisionProposed) -> list[str]:
         previous = self.plan
         self.plans[previous.version] = replace(previous, status=PlanStatus.OBSOLETE)
         self.plans[revised.version] = revised
@@ -901,6 +915,7 @@ class MonitorRuntime:
         self.carried_forward = set(message.carry_forward)
         relaunch = set(message.remove_tasks) & revised.task_ids()
         removed = set(message.remove_tasks) - revised.task_ids()
+        dropped_claims: list[str] = []
         for attempt in list(self.graph.attempts.values()):
             if attempt.attempt_id in {self.verifier_id, self.recovery_id}:
                 continue
@@ -912,12 +927,18 @@ class MonitorRuntime:
             if drop:
                 self.graph.mark_obsolete(attempt.attempt_id)
                 self._cancel_attempt_locked(attempt.attempt_id)
+                for ref in self.graph.produced_by.get(attempt.attempt_id, ()):
+                    ev = self.graph.get(ref)
+                    if ev is not None and ev.verification_status == EvidenceStatus.PROVISIONAL:
+                        self.graph.set_status(ref, EvidenceStatus.INVALID)
+                        dropped_claims.append(ref.claim_id)
         self.graph.mark_plan(revised.version, revised.task_ids())
         self.graph.record("plan_revised", message.attempt_id, {
             "version": revised.version,
             "tasks": [node.task_id for node in revised.task_nodes],
             "carry_forward": list(message.carry_forward),
         })
+        return dropped_claims
 
     async def _handle_cancel(self, message: CancellationAcknowledged) -> _Handled:
         async with self.lock:
@@ -972,7 +993,14 @@ class MonitorRuntime:
                 and attempt.attempt_id not in self.graph.obsolete_attempts
                 for attempt in self.graph.attempts.values()
             )
-        return all(self._allowed_locked(claim_id, verified_only=False) is not None for claim_id in node.writes)
+        return all(
+            any(
+                item.verification_status != EvidenceStatus.INVALID
+                and item.producer_attempt not in self.graph.obsolete_attempts
+                for item in self.graph.versions(claim_id)
+            )
+            for claim_id in node.writes
+        )
 
     async def wait_until(self, predicate: Callable[["MonitorRuntime"], bool], timeout: float = 5) -> None:
         cond = self._cond("progress")

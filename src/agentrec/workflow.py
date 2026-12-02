@@ -12,6 +12,7 @@ effects are always recorded.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from typing import Any
 
 from . import agents
@@ -280,7 +281,7 @@ class TravelWorkflow:
         findings: dict[str, Any],
     ) -> None:
         key = f"exec:{index}"
-        fingerprint = agents.dumps(item)
+        fingerprint = json.dumps(item, sort_keys=True, separators=(",", ":"))
         if self._reuse(ctx, key, "executor", [task_art, plan_id], fingerprint) is not None:
             return
         before = ctx.llm.usage.copy()

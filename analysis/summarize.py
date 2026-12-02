@@ -24,8 +24,15 @@ def _fmt_pct(values: list[float | bool]) -> str:
     m = mean(nums)
     if len(nums) < 2:
         return f"{m:.0%}"
-    ci95 = 1.96 * stdev(nums) / math.sqrt(len(nums))
-    return f"{m:.0%}±{ci95:.0%}"
+    z = 1.96
+    n = len(nums)
+    p = min(max(m, 0.0), 1.0)
+    denom = 1.0 + (z * z) / n
+    center = (p + (z * z) / (2.0 * n)) / denom
+    half = z * math.sqrt((p * (1.0 - p) + (z * z) / (4.0 * n)) / n) / denom
+    lo = max(0.0, center - half)
+    hi = min(1.0, center + half)
+    return f"{m:.0%} [{lo:.0%}–{hi:.0%}]"
 
 
 def _fmt_ratio(values: list[float]) -> str:
@@ -61,9 +68,18 @@ def main(path: str) -> None:
     rows = [json.loads(line) for line in open(path)]
     clean = [r for r in rows if r["method"] == "clean"]
     if clean:
-        clean_ok = sum(r["task_recovery_success"] and r["final_effect_integrity"] for r in clean)
-        print(f"clean success: {clean_ok}/{len(clean)}  "
-              f"mean tokens: {mean(tokens(r.get('usage')) for r in clean):.0f}\n")
+        clean_domains = sorted({r.get("domain", "travel") for r in clean})
+        if len(clean_domains) == 1:
+            clean_ok = sum(r["task_recovery_success"] and r["final_effect_integrity"] for r in clean)
+            print(f"clean success: {clean_ok}/{len(clean)}  "
+                  f"mean tokens: {mean(tokens(r.get('usage')) for r in clean):.0f}\n")
+        else:
+            for d in clean_domains:
+                dc = [r for r in clean if r.get("domain", "travel") == d]
+                clean_ok = sum(r["task_recovery_success"] and r["final_effect_integrity"] for r in dc)
+                print(f"clean success ({d}): {clean_ok}/{len(dc)}  "
+                      f"mean tokens: {mean(tokens(r.get('usage')) for r in dc):.0f}")
+            print()
 
     groups: dict[tuple[str, str, str, str], list[dict]] = defaultdict(list)
     for r in rows:
@@ -74,9 +90,18 @@ def main(path: str) -> None:
 
     injected = [r for r in rows if r["method"] == "none"]
     if injected:
-        fired = sum(r.get("fault_fired", True) for r in injected)
-        used = sum(r.get("fault_used", True) for r in injected)
-        print(f"eligible faults: {used}/{len(injected)} changed outcome; {fired - used} fired but had no effect\n")
+        inj_domains = sorted({r.get("domain", "travel") for r in injected})
+        if len(inj_domains) == 1:
+            fired = sum(r.get("fault_fired", True) for r in injected)
+            used = sum(r.get("fault_used", True) for r in injected)
+            print(f"eligible faults: {used}/{len(injected)} changed outcome; {fired - used} fired but had no effect\n")
+        else:
+            for d in inj_domains:
+                di = [r for r in injected if r.get("domain", "travel") == d]
+                fired = sum(r.get("fault_fired", True) for r in di)
+                used = sum(r.get("fault_used", True) for r in di)
+                print(f"eligible faults ({d}): {used}/{len(di)} changed outcome; {fired - used} fired but had no effect")
+            print()
 
     restarts = {
         (r.get("domain", "travel"), r.get("mode", "offline"), r["seed"], r["fault"]): r

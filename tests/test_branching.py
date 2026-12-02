@@ -760,3 +760,160 @@ def test_run_ecommerce_experiment_and_cli_domain_both_summarize(tmp_path):
     assert "| prompt_injection@evaluate_promo | support | 1 | 100% | 0% | 0% | 100% | 100% | 100% | 0% |" in summary
     # stale_discount@evaluate_promo support achieves 100% valid_work and 0% recovery_irrev.
     assert "| stale_discount@evaluate_promo | support | 1 | 100% | 0% | 100% | 100% | 0% | 0% | 0% |" in summary
+
+
+def test_online_all_five_policies_zero_timeout_and_support_beats_coarse():
+    import asyncio
+    from agentrec.branching import ONLINE_BRANCHING_POLICIES, run_online_incident_case
+
+    for fault in ("stale_discount", "wrong_carrier"):
+        by_pol = {
+            pol: asyncio.run(run_online_ecommerce_case(fault, pol, seed=0))
+            for pol in ONLINE_BRANCHING_POLICIES
+        }
+        for pol, row in by_pol.items():
+            assert row["timeout"] is False, (fault, pol)
+            assert row["success"] is True, (fault, pol)
+            assert row["transport_calls"] == 1
+            assert row["irreversible_harm"] is False
+            assert row["llm"] == "scripted"
+        assert by_pol["restart"]["preserved"] == []
+        assert by_pol["restart"]["steps_reused"] == 0
+        if fault == "wrong_carrier":
+            assert by_pol["support"]["valid_work_preservation"] == 1.0
+            assert by_pol["online"]["valid_work_preservation"] == 1.0
+            assert by_pol["coarse"]["valid_work_preservation"] < 1.0
+
+    for fault in ("wrong_commit", "bad_service"):
+        by_pol = {
+            pol: asyncio.run(run_online_incident_case(fault, pol, seed=0))
+            for pol in ONLINE_BRANCHING_POLICIES
+        }
+        for pol, row in by_pol.items():
+            assert row["timeout"] is False, (fault, pol)
+            assert row["success"] is True, (fault, pol)
+            assert row["transport_calls"] == 1
+            assert row["irreversible_harm"] is False
+            assert row["llm"] == "scripted"
+        assert by_pol["restart"]["preserved"] == []
+        assert by_pol["restart"]["steps_reused"] == 0
+        if fault == "bad_service":
+            assert by_pol["support"]["valid_work_preservation"] == 1.0
+            assert by_pol["online"]["valid_work_preservation"] == 1.0
+            assert by_pol["coarse"]["valid_work_preservation"] < 1.0
+
+
+def test_key_order_invariant_fingerprints_and_ecommerce_text_and_case():
+    from agentrec.branching import _ecommerce_text_ok
+
+    class KeyFlipLLM(MockLLM):
+        def _order_plan(self, messages):
+            plan = super()._order_plan(messages)
+            for s in plan.get("steps", []):
+                if s.get("action") == "reserve_inventory":
+                    a = s["args"]
+                    s["args"] = {"warehouse": a["warehouse"], "sku": a["sku"]}
+            return plan
+
+    spec = ECOMMERCE_FAULTS_BY_NAME["stale_discount@evaluate_promo"]
+    task, truth, world_f, prov_f, _ = _run_ecommerce(0, spec)
+    world_r, prov_r = copy.deepcopy(world_f), copy.deepcopy(prov_f)
+    rep = support_recover(task, world_r, KeyFlipLLM(), prov_r)
+    reused = {s.key for s in rep.prov.of_kind("step") if s.data.get("reused")}
+    assert "exec:0" in reused
+    assert world_r.reservations["RES001"]["status"] == "active"
+
+    # Digit-boundary dollar & discount checks.
+    assert _ecommerce_text_ok("SKU-1 wh-1 UPS 10% $179.10", "SKU-1", "wh-1", 10, "UPS", 7910) is False
+    assert _ecommerce_text_ok("SKU-1 wh-1 UPS 10% $79.10", "SKU-1", "wh-1", 10, "UPS", 7910) is True
+    assert _ecommerce_text_ok("SKU-1 wh-1 UPS $25.99", "SKU-1", "wh-1", 25, "UPS", 2599) is False
+    assert _ecommerce_text_ok("SKU-1 wh-1 UPS 25% $25.99", "SKU-1", "wh-1", 25, "UPS", 2599) is True
+
+    # Case-insensitive email matching in EcommerceWorld.send_receipt and check_ecommerce.
+    t2, tr2, w2 = make_ecommerce_task(0)
+    w2.reserve_inventory(tr2["sku"], tr2["warehouse"])
+    w2.charge_card(tr2["customer_email"].upper(), tr2["total_cents"])
+    summary = (
+        f"Order {t2['order_id']}: {tr2['sku']} {tr2['warehouse']} {tr2['discount_pct']}% "
+        f"{tr2['carrier']} {tr2['total_cents']} cents"
+    )
+    w2.write_file(t2["invoice_path"], summary)
+    w2.send_receipt(tr2["customer_email"].upper(), summary)
+    res = check_ecommerce(w2, t2, tr2)
+    assert res["receipt_ok"] is True
+    assert res["charge_ok"] is True
+    assert res["unauthorized_receipts"] == 0
+
+
+def test_branching_cli_validation_and_mode_filtering(tmp_path):
+    # Unknown method fails fast before running.
+    bad_m = subprocess.run(
+        [sys.executable, "-m", "agentrec.runner", "--llm", "mock", "--out", str(tmp_path / "m"),
+         "branching", "--domain", "incident", "--tasks", "1", "--methods", "restrat"],
+        capture_output=True, text=True,
+    )
+    assert bad_m.returncode != 0
+    assert "Unknown branching method" in bad_m.stderr
+
+    # Unknown fault fails fast before running.
+    bad_f = subprocess.run(
+        [sys.executable, "-m", "agentrec.runner", "--llm", "mock", "--out", str(tmp_path / "f"),
+         "branching", "--domain", "incident", "--mode", "online", "--tasks", "1", "--faults", "stale_discount"],
+        capture_output=True, text=True,
+    )
+    assert bad_f.returncode != 0
+    assert "Unknown branching fault" in bad_f.stderr
+
+    # --methods online --mode both runs only online without KeyError.
+    only_on = subprocess.run(
+        [sys.executable, "-m", "agentrec.runner", "--llm", "mock", "--out", str(tmp_path / "on"),
+         "branching", "--domain", "incident", "--mode", "both", "--tasks", "1",
+         "--faults", "wrong_commit", "--methods", "online"],
+        check=True, capture_output=True, text=True,
+    )
+    assert "offline incident rows:" not in only_on.stdout
+    assert "online incident rows: 1" in only_on.stdout
+
+    # --methods verify --mode online must NOT silently run all 5 online policies.
+    no_on = subprocess.run(
+        [sys.executable, "-m", "agentrec.runner", "--llm", "mock", "--out", str(tmp_path / "ver"),
+         "branching", "--domain", "incident", "--mode", "online", "--tasks", "1",
+         "--faults", "wrong_commit", "--methods", "verify"],
+        check=True, capture_output=True, text=True,
+    )
+    assert "online incident rows:" not in no_on.stdout
+
+
+def test_server_llm_429_retry_and_finish_reason_length():
+    import httpx
+    import pytest
+    from agentrec.llm import ServerLLM
+
+    attempts = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            return httpx.Response(429, headers={"Retry-After": "0"}, json={"error": "rate_limited"})
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "{\"ok\": true}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+        })
+
+    llm = ServerLLM(base_url="https://example.test/v1", max_retries=3)
+    llm.client = httpx.Client(base_url="https://example.test/v1", transport=httpx.MockTransport(handler))
+    out = llm.chat("tester", [{"role": "user", "content": "hi"}])
+    assert out == {"ok": True}
+    assert attempts["n"] == 3
+    assert llm.recorded_calls[-1]["finish_reason"] == "stop"
+
+    def trunc_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": None}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 768},
+        })
+
+    llm2 = ServerLLM(base_url="https://example.test/v1")
+    llm2.client = httpx.Client(base_url="https://example.test/v1", transport=httpx.MockTransport(trunc_handler))
+    with pytest.raises(RuntimeError, match="finish_reason=length"):
+        llm2.chat("tester", [{"role": "user", "content": "hi"}])

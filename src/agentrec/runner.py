@@ -367,52 +367,55 @@ def cmd_branching(args: argparse.Namespace) -> None:
         "ecommerce": (ECOMMERCE_FAULTS, ECOMMERCE_FAULTS_BY_NAME, ONLINE_ECOMMERCE_FAULTS, run_ecommerce_experiment, run_online_ecommerce_experiment),
     }
     domains = ("incident", "ecommerce") if args.domain == "both" else (args.domain,)
-    if faults is not None and args.domain == "both":
-        known = {
+    if methods is not None:
+        known_methods = set(BRANCHING_METHODS) | set(ONLINE_BRANCHING_POLICIES)
+        unknown_methods = [m for m in methods if m not in known_methods]
+        if unknown_methods:
+            raise ValueError(f"Unknown branching method(s): {unknown_methods}")
+    if faults is not None:
+        known_faults = {
             name
-            for catalog, by_name, _, _, _ in domain_cfg.values()
+            for d in domains
+            for catalog, by_name, _, _, _ in (domain_cfg[d],)
             for name in (*by_name, *(spec.type for spec in catalog))
         }
-        unknown = [f for f in faults if f not in known]
-        if unknown:
-            raise KeyError(f"Unknown branching fault(s): {unknown}")
+        unknown_faults = [f for f in faults if f not in known_faults]
+        if unknown_faults:
+            raise KeyError(f"Unknown branching fault(s): {unknown_faults}")
+
+    offline_methods = None if methods is None else [m for m in methods if m in BRANCHING_METHODS]
+    online_policies = None if methods is None else [m for m in methods if m in ONLINE_BRANCHING_POLICIES]
+    run_offline_mode = args.mode in {"offline", "both"} and (offline_methods is None or bool(offline_methods))
+    run_online_mode = args.mode in {"online", "both"} and (online_policies is None or bool(online_policies))
 
     for domain in domains:
         catalog, by_name, online_catalog, run_offline, run_online = domain_cfg[domain]
         if faults is None:
             domain_faults = None
-        elif args.domain == "both":
+        else:
             valid_names = set(by_name) | {spec.type for spec in catalog}
             domain_faults = [f for f in faults if f in valid_names]
             if not domain_faults:
                 continue
-        else:
-            domain_faults = faults
 
-        if args.mode in {"offline", "both"}:
+        if run_offline_mode:
             rows = run_offline(
                 seeds,
-                lambda _seed=0: make_llm(args),
+                lambda: make_llm(args),
                 faults=domain_faults,
-                methods=methods,
+                methods=offline_methods,
                 out_dir=out_dir,
             )
             print(f"offline {domain} rows: {len(rows)}")
-        if args.mode in {"online", "both"}:
+        if run_online_mode:
             online_faults = None
             if domain_faults is not None:
                 online_faults = [f.split("@", 1)[0] for f in domain_faults if f.split("@", 1)[0] in online_catalog]
                 if not online_faults:
                     print(f"online {domain} mode skipped: no selected faults apply to online mode")
-                    online_faults = []
-            if online_faults is None or online_faults:
-                online_policies = None
-                if methods is not None:
-                    filtered = [m for m in methods if m in ONLINE_BRANCHING_POLICIES]
-                    if filtered:
-                        online_policies = filtered
-                rows = run_online(seeds, faults=online_faults, policies=online_policies, out_dir=out_dir)
-                print(f"online {domain} rows: {len(rows)}")
+                    continue
+            rows = run_online(seeds, faults=online_faults, policies=online_policies, out_dir=out_dir)
+            print(f"online {domain} rows: {len(rows)}")
     print(f"done -> {out_dir}")
 
 
