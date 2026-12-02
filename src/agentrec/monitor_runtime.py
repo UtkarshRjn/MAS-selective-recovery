@@ -515,7 +515,7 @@ class MonitorRuntime:
             self.graph.record("final_released", self.recovery_id, {"action_id": action.action_id})
             return
         for claim_id in self.action_claims:
-            item = self._latest_verified_locked(claim_id)
+            item = self._allowed_locked(claim_id, verified_only=True)
             if item is None:
                 return
             expected = self.truth.get(claim_id)

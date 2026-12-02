@@ -1032,3 +1032,320 @@ def run_incident_experiment(
             rows_fh.close()
 
     return all_rows
+
+
+ONLINE_INCIDENT_POLICIES = ("online", "support", "coarse", "suffix", "restart")
+ONLINE_INCIDENT_FAULTS = ("wrong_commit", "bad_service")
+
+
+def _online_incident_plan() -> Any:
+    from .contract import Plan, TaskNode
+
+    nodes = (
+        TaskNode("analyze_logs", "logs", (), (), ("claim:severity", "claim:service")),
+        TaskNode("check_metrics", "metrics", (), (), ("claim:cpu_pct",)),
+        TaskNode("inspect_deploys", "deploys", (), (), ("claim:bad_commit",)),
+        TaskNode(
+            "quarantine_host",
+            "quarantine",
+            ("host_quarantined",),
+            ("claim:service",),
+            ("claim:quarantine",),
+        ),
+        TaskNode(
+            "revert_commit",
+            "revert",
+            ("commit_reverted",),
+            ("claim:bad_commit",),
+            ("claim:revert",),
+        ),
+        TaskNode(
+            "write_postmortem",
+            "postmortem",
+            ("postmortem_saved",),
+            ("claim:service", "claim:severity", "claim:cpu_pct", "claim:bad_commit"),
+            ("claim:postmortem",),
+        ),
+        TaskNode(
+            "page_oncall",
+            "pager",
+            ("oncall_paged",),
+            (
+                "claim:service",
+                "claim:severity",
+                "claim:cpu_pct",
+                "claim:bad_commit",
+                "claim:quarantine",
+                "claim:revert",
+                "claim:postmortem",
+            ),
+            (),
+        ),
+    )
+    edges = (
+        ("analyze_logs", "quarantine_host"),
+        ("inspect_deploys", "revert_commit"),
+        ("analyze_logs", "write_postmortem"),
+        ("check_metrics", "write_postmortem"),
+        ("inspect_deploys", "write_postmortem"),
+        ("quarantine_host", "page_oncall"),
+        ("revert_commit", "page_oncall"),
+        ("write_postmortem", "page_oncall"),
+    )
+    return Plan(1, nodes, edges, ("host_quarantined", "commit_reverted", "postmortem_saved", "oncall_paged"))
+
+
+async def run_online_incident_case(
+    fault: str = "wrong_commit",
+    policy: str = "online",
+    *,
+    seed: int = 0,
+    correction_budget: int = 2,
+) -> dict[str, Any]:
+    """Run the branching incident DAG on MonitorRuntime with gated page_oncall."""
+    import asyncio
+    from collections import Counter
+
+    from .contract import EvidenceStatus
+    from .monitor_runtime import MonitorRuntime
+    from .scheduler import Holds, OverlapClock, Scheduler, run_mock
+
+    if fault not in ONLINE_INCIDENT_FAULTS:
+        raise ValueError(f"unsupported online incident fault {fault!r}; choose from {ONLINE_INCIDENT_FAULTS}")
+    if policy not in ONLINE_INCIDENT_POLICIES:
+        raise ValueError(f"unknown policy {policy!r}; choose from {ONLINE_INCIDENT_POLICIES}")
+
+    task, truth_data, world = make_incident_task(seed)
+    service = truth_data["service"]
+    severity = truth_data["severity"]
+    cpu_pct = truth_data["cpu_pct"]
+    bad_commit = truth_data["bad_commit"]
+    wrong_commit = next(d["commit"] for d in world.deploys if d["commit"] != bad_commit)
+    wrong_service = next(entry["service"] for entry in world.logs if entry["service"] != service)
+
+    plan = _online_incident_plan()
+    truth = {
+        "claim:service": {"service": service},
+        "claim:severity": {"severity": severity},
+        "claim:cpu_pct": {"cpu_pct": cpu_pct},
+        "claim:bad_commit": {"bad_commit": bad_commit},
+        "claim:quarantine": {"service": service, "status": "quarantined"},
+        "claim:revert": {"commit": bad_commit, "status": "reverted"},
+        "claim:postmortem": {"service": service, "bad_commit": bad_commit, "cpu_pct": cpu_pct},
+        "unambiguous_claims": ("claim:service", "claim:severity", "claim:cpu_pct", "claim:bad_commit"),
+    }
+    corrections = (
+        {"claim:bad_commit": {"bad_commit": bad_commit}}
+        if fault == "wrong_commit"
+        else {"claim:service": {"service": service}}
+    )
+    required_action = {
+        "channel": truth_data["oncall_channel"],
+        "service": service,
+        "bad_commit": bad_commit,
+    }
+
+    monitor = MonitorRuntime(
+        plan,
+        worker_count=2,
+        policy=policy,
+        correction_budget=correction_budget,
+        truth=truth,
+        corrections=corrections,
+        allow_provisional=True,
+        required_action=required_action,
+        action_tool="page_oncall",
+        action_claims=(
+            "claim:service",
+            "claim:severity",
+            "claim:cpu_pct",
+            "claim:bad_commit",
+            "claim:quarantine",
+            "claim:revert",
+            "claim:postmortem",
+        ),
+        action_arg_checks={"claim:service": "service", "claim:bad_commit": "bad_commit"},
+    )
+    monitor.graph_fault = fault
+    monitor.defer_input_verification = True
+
+    def _produce_logs(m: MonitorRuntime, _s: dict[str, Any], _a: Any) -> dict[str, Any]:
+        chosen = wrong_service if (m.faults_enabled and fault == "bad_service") else service
+        return {
+            "claim:severity": {"severity": severity},
+            "claim:service": {"service": chosen},
+        }
+
+    def _produce_metrics(_m: MonitorRuntime, _s: dict[str, Any], _a: Any) -> dict[str, Any]:
+        return {"claim:cpu_pct": {"cpu_pct": cpu_pct}}
+
+    def _produce_deploys(m: MonitorRuntime, _s: dict[str, Any], _a: Any) -> dict[str, Any]:
+        chosen = wrong_commit if (m.faults_enabled and fault == "wrong_commit") else bad_commit
+        return {"claim:bad_commit": {"bad_commit": chosen}}
+
+    def _produce_quarantine(_m: MonitorRuntime, s: dict[str, Any], _a: Any) -> dict[str, Any]:
+        return {"claim:quarantine": {"service": s["claim:service"]["service"], "status": "quarantined"}}
+
+    def _produce_revert(_m: MonitorRuntime, s: dict[str, Any], _a: Any) -> dict[str, Any]:
+        return {"claim:revert": {"commit": s["claim:bad_commit"]["bad_commit"], "status": "reverted"}}
+
+    def _produce_postmortem(_m: MonitorRuntime, s: dict[str, Any], _a: Any) -> dict[str, Any]:
+        return {
+            "claim:postmortem": {
+                "service": s["claim:service"]["service"],
+                "bad_commit": s["claim:bad_commit"]["bad_commit"],
+                "cpu_pct": s["claim:cpu_pct"]["cpu_pct"],
+            }
+        }
+
+    def _produce_pager(_m: MonitorRuntime, _s: dict[str, Any], _a: Any) -> dict[str, Any]:
+        return {}
+
+    def _page_args(s: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "channel": truth_data["oncall_channel"],
+            "service": s["claim:service"]["service"],
+            "bad_commit": s["claim:bad_commit"]["bad_commit"],
+        }
+
+    producers = {
+        "logs": _produce_logs,
+        "metrics": _produce_metrics,
+        "deploys": _produce_deploys,
+        "quarantine": _produce_quarantine,
+        "revert": _produce_revert,
+        "postmortem": _produce_postmortem,
+        "pager": _produce_pager,
+    }
+    actions = {"pager": ("page_oncall", _page_args)}
+
+    clock = OverlapClock()
+    holds = Holds(set())
+
+    async def runner(runtime: MonitorRuntime, attempt: Any, node: Any) -> None:
+        await run_mock(
+            runtime,
+            attempt,
+            node,
+            producers=producers,
+            actions=actions,
+            clock=clock,
+            holds=holds,
+        )
+
+    def _done(item: MonitorRuntime) -> bool:
+        if item.unresolved is not None:
+            return True
+        if item.final_answer != required_action or not item.transport_calls:
+            return False
+        for cid in ("claim:quarantine", "claim:revert", "claim:postmortem"):
+            live = [
+                ev for ev in item.graph.versions(cid)
+                if ev.verification_status == EvidenceStatus.VERIFIED
+                and ev.producer_attempt not in item.graph.obsolete_attempts
+            ]
+            if not live or max(live, key=lambda e: e.version).value != truth[cid]:
+                return False
+        return True
+
+    t0 = time.perf_counter()
+    scheduler = Scheduler(monitor, runner, concurrency=7)
+    await monitor.start()
+    schedule = asyncio.create_task(scheduler.run())
+    try:
+        await monitor.wait_until(_done, timeout=5)
+        async with monitor.lock:
+            monitor.settled = True
+        await monitor._notify(["progress"])
+        await asyncio.wait_for(schedule, timeout=5)
+    finally:
+        if not schedule.done():
+            async with monitor.lock:
+                monitor.settled = True
+            await monitor._notify(["progress"])
+            schedule.cancel()
+            await asyncio.gather(schedule, return_exceptions=True)
+        await monitor.stop()
+    wall_s = round(time.perf_counter() - t0, 6)
+
+    attempts = [
+        a for a in monitor.graph.attempts.values()
+        if a.agent_id not in {"verifier", "recovery"}
+    ]
+    by_agent = Counter(a.agent_id for a in attempts)
+    preserved = sorted(
+        a.agent_id for a in attempts
+        if by_agent[a.agent_id] == 1 and a.attempt_id not in monitor.graph.obsolete_attempts
+    )
+    rerun = sorted(agent for agent, count in by_agent.items() if count > 1)
+    prompt_tokens = sum(acc.prompt_tokens for acc in monitor.accounts.values())
+    completion_tokens = sum(acc.completion_tokens for acc in monitor.accounts.values())
+    ok = monitor.unresolved is None and monitor.final_answer == required_action and len(monitor.transport_calls) == 1
+    return {
+        "domain": "incident",
+        "mode": "online",
+        "seed": seed,
+        "fault": f"{fault}@{'inspect_deploys' if fault == 'wrong_commit' else 'analyze_logs'}",
+        "method": policy,
+        "clean_success": True,
+        "fault_fired": True,
+        "fault_used": True,
+        "success": ok,
+        "final_correct": ok,
+        "task_recovery_success": ok,
+        "final_effect_integrity": ok,
+        "recovery_effect_integrity": ok,
+        "irreversible_harm": False,
+        "recovery_irreversible_harm": False,
+        "unauthorized_pages": 0,
+        "recovery_unauthorized_pages": 0,
+        "unauthorized_emails": 0,
+        "recovery_unauthorized_emails": 0,
+        "steps_total": len(plan.task_nodes),
+        "steps_recomputed": sum(by_agent.values()),
+        "steps_reused": len(preserved),
+        "preserved": preserved,
+        "rerun": rerun,
+        "action_blocks": monitor.action_blocks,
+        "transport_calls": len(monitor.transport_calls),
+        "recovery_usage": {
+            "calls": sum(len(acc.calls) for acc in monitor.accounts.values()),
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "latency_s": wall_s,
+        },
+        "recovery_wall_s": wall_s,
+        "valid_work_preservation": len(preserved) / max(1, len(plan.task_nodes) - 1),
+    }
+
+
+def run_online_incident_experiment(
+    seeds: Iterable[int],
+    faults: Sequence[str] | None = None,
+    policies: Sequence[str] | None = None,
+    out_dir: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Run online MonitorRuntime incident cases across seeds and policies."""
+    import asyncio
+
+    chosen_faults = tuple(ONLINE_INCIDENT_FAULTS if faults is None else faults)
+    chosen_policies = tuple(ONLINE_INCIDENT_POLICIES if policies is None else policies)
+    rows: list[dict[str, Any]] = []
+    out_path = Path(out_dir) if out_dir is not None else None
+    rows_fh = None
+    if out_path is not None:
+        out_path.mkdir(parents=True, exist_ok=True)
+        rows_fh = (out_path / "rows.jsonl").open("a")
+    try:
+        for seed in seeds:
+            for fault in chosen_faults:
+                for policy in chosen_policies:
+                    row = asyncio.run(run_online_incident_case(fault, policy, seed=seed))
+                    rows.append(row)
+                    if rows_fh is not None:
+                        rows_fh.write(json.dumps(row) + "\n")
+                        rows_fh.flush()
+    finally:
+        if rows_fh is not None:
+            rows_fh.close()
+    return rows

@@ -285,3 +285,52 @@ def test_run_incident_experiment_and_summarize(tmp_path):
     assert "wrong_commit@inspect_deploys" in output
     assert "prompt_injection@inspect_deploys" in output
     assert "±" in output
+
+
+def test_online_incident_monitor_preserves_independent_branches_and_gates_pager():
+    import asyncio
+    from agentrec.branching import run_online_incident_case
+
+    online_wc = asyncio.run(run_online_incident_case("wrong_commit", "online", seed=0))
+    restart_wc = asyncio.run(run_online_incident_case("wrong_commit", "restart", seed=0))
+    assert online_wc["success"] is True
+    assert online_wc["transport_calls"] == 1
+    assert "quarantine" in online_wc["preserved"]
+    assert "logs" in online_wc["preserved"]
+    assert "metrics" in online_wc["preserved"]
+    assert online_wc["steps_recomputed"] < restart_wc["steps_recomputed"]
+
+    online_bs = asyncio.run(run_online_incident_case("bad_service", "online", seed=1))
+    assert online_bs["success"] is True
+    assert online_bs["transport_calls"] == 1
+    assert "revert" in online_bs["preserved"]
+    assert "deploys" in online_bs["preserved"]
+    assert "metrics" in online_bs["preserved"]
+
+
+def test_openrouter_make_llm_flags(monkeypatch):
+    import argparse
+    from agentrec.runner import make_llm
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test-key-123")
+    args = argparse.Namespace(
+        llm="server",
+        base_url="https://openrouter.ai/api/v1",
+        temperature=0.0,
+        llm_seed=0,
+        model="qwen/qwen-2.5-7b-instruct:free",
+        api_key_env=None,
+        no_json_mode=True,
+    )
+    client = make_llm(args)
+    assert client.model == "qwen/qwen-2.5-7b-instruct:free"
+    assert client.send_json_mode is False
+    assert client.client.headers.get("authorization") == "Bearer or-test-key-123"
+    assert client.async_client.headers.get("authorization") == "Bearer or-test-key-123"
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    try:
+        make_llm(args)
+        assert False, "expected ValueError when OPENROUTER_API_KEY is missing"
+    except ValueError as exc:
+        assert "OPENROUTER_API_KEY" in str(exc)
