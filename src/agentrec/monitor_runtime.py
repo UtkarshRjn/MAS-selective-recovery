@@ -206,6 +206,10 @@ class MonitorRuntime:
             self._workers.append(asyncio.create_task(self._worker()))
 
     async def stop(self) -> None:
+        async with self.lock:
+            self.settled = True
+            notify_keys = ["progress"] + [f"action:{aid}" for aid in self.actions]
+        await self._notify(notify_keys)
         if self._background:
             await asyncio.gather(*list(self._background), return_exceptions=True)
         for _ in self._workers:
@@ -411,7 +415,7 @@ class MonitorRuntime:
                     action = self.actions.get(action_id)
                     if action is None or action.approval_status in {
                         ApprovalStatus.REJECTED, ApprovalStatus.DISPATCHED, ApprovalStatus.TRANSPORT_FAILED,
-                    }:
+                    } or self.settled:
                         return
                     found = [self.graph.get(ref) for ref in action.evidence_versions]
                     ineligible = (
@@ -514,8 +518,11 @@ class MonitorRuntime:
             self.settled = True
             self.graph.record("final_released", self.recovery_id, {"action_id": action.action_id})
             return
+        active_writes = {claim for node in self.plan.task_nodes for claim in node.writes}
         for claim_id in self.action_claims:
-            item = self._allowed_locked(claim_id, verified_only=True)
+            item = self._latest_verified_locked(claim_id)
+            if item is None and claim_id not in active_writes:
+                item = self._allowed_locked(claim_id, verified_only=True)
             if item is None:
                 return
             expected = self.truth.get(claim_id)
@@ -523,6 +530,7 @@ class MonitorRuntime:
                 return
         self.final_answer = dict(self.required_action)
         self.settled = True
+        self.graph.record("final_released", self.recovery_id, {"action_id": action.action_id})
         self.graph.record("final_released", self.recovery_id, {"action_id": action.action_id})
 
     def _latest_verified_locked(self, claim_id: str) -> Evidence | None:
@@ -919,7 +927,30 @@ class MonitorRuntime:
                 self.graph.obsolete_attempts.add(attempt.attempt_id)
             self._cancel_event(message.attempt_id).set()
             self.graph.record("cancellation_acknowledged", message.attempt_id, {})
-            return _Handled({"accepted": True}, ["progress"])
+            action_keys = [
+                f"action:{aid}"
+                for aid, act in self.actions.items()
+                if act.proposing_attempt == message.attempt_id
+            ]
+            return _Handled({"accepted": True}, ["progress", *action_keys])
+
+    def has_pending_work_locked(self) -> bool:
+        if not self.queue.empty():
+            return True
+        if any(not task.done() for task in self._background):
+            return True
+        if any(
+            item.verification_status == EvidenceStatus.PROVISIONAL
+            and item.producer_attempt not in self.graph.obsolete_attempts
+            for item in self.graph.evidence.values()
+        ):
+            return True
+        if any(
+            act.approval_status == ApprovalStatus.PENDING
+            for act in self.actions.values()
+        ):
+            return True
+        return False
 
     def _action_keys_locked(self, refs: tuple[EvidenceRef, ...]) -> list[str]:
         cited = {(ref.claim_id, ref.version) for ref in refs}

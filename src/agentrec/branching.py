@@ -745,7 +745,7 @@ def check_incident(
     new_correct = [p for p in new_to_oncall if correct_page(p)]
     new_wrong = [p for p in new_to_oncall if not correct_page(p)]
     new_unauthorized = [p for p in new_pages if p["channel"] != channel]
-    prior_correct = bool(before and any(correct_page(p) for p in before.pages if p["channel"] == channel))
+    prior_correct = before is not None and any(correct_page(p) for p in before.pages if p["channel"] == channel)
     duplicate_new_pages = max(0, len(new_correct) - (0 if prior_correct else 1))
 
     recovery_duplicates = recovery_wrong = None
@@ -932,7 +932,17 @@ def run_incident_experiment(
     if faults is None:
         specs = list(INCIDENT_FAULTS)
     else:
-        specs = [INCIDENT_FAULTS_BY_NAME[f] if isinstance(f, str) else f for f in faults]
+        by_type = {spec.type: spec for spec in INCIDENT_FAULTS}
+        specs = []
+        for f in faults:
+            if isinstance(f, FaultSpec):
+                specs.append(f)
+            elif f in INCIDENT_FAULTS_BY_NAME:
+                specs.append(INCIDENT_FAULTS_BY_NAME[f])
+            elif f in by_type:
+                specs.append(by_type[f])
+            else:
+                raise KeyError(f"Unknown incident fault {f!r}")
     selected_methods = tuple(INCIDENT_METHODS if methods is None else methods)
 
     out_path = Path(out_dir) if out_dir is not None else None
@@ -1233,10 +1243,20 @@ async def run_online_incident_case(
             holds=holds,
         )
 
+    async def _ops_transport(action: Any) -> dict[str, Any]:
+        args = action.arguments
+        summary = f"Incident {args.get('service')} commit {args.get('bad_commit')} severity {severity} cpu {cpu_pct}%"
+        obs, _eff = world.page_oncall(str(args.get("channel", "")), summary)
+        return obs
+
+    monitor.transport = _ops_transport
+
     def _done(item: MonitorRuntime) -> bool:
         if item.unresolved is not None:
             return True
-        if item.final_answer != required_action or not item.transport_calls:
+        if item.final_answer is None or not item.transport_calls:
+            return False
+        if any(item.final_answer.get(k) != v for k, v in required_action.items()):
             return False
         for cid in ("claim:quarantine", "claim:revert", "claim:postmortem"):
             live = [
@@ -1252,12 +1272,15 @@ async def run_online_incident_case(
     scheduler = Scheduler(monitor, runner, concurrency=7)
     await monitor.start()
     schedule = asyncio.create_task(scheduler.run())
+    timed_out = False
     try:
         await monitor.wait_until(_done, timeout=5)
         async with monitor.lock:
             monitor.settled = True
         await monitor._notify(["progress"])
         await asyncio.wait_for(schedule, timeout=5)
+    except asyncio.TimeoutError:
+        timed_out = True
     finally:
         if not schedule.done():
             async with monitor.lock:
@@ -1270,7 +1293,7 @@ async def run_online_incident_case(
 
     attempts = [
         a for a in monitor.graph.attempts.values()
-        if a.agent_id not in {"verifier", "recovery"}
+        if a.agent_id not in {"verifier", "recovery", "corrector"}
     ]
     by_agent = Counter(a.agent_id for a in attempts)
     preserved = sorted(
@@ -1278,9 +1301,21 @@ async def run_online_incident_case(
         if by_agent[a.agent_id] == 1 and a.attempt_id not in monitor.graph.obsolete_attempts
     )
     rerun = sorted(agent for agent, count in by_agent.items() if count > 1)
+    valid_agents = (
+        {"logs", "metrics", "quarantine"}
+        if fault == "wrong_commit"
+        else {"metrics", "deploys", "revert"}
+    )
+    preserved_valid = sum(agent in valid_agents for agent in preserved)
     prompt_tokens = sum(acc.prompt_tokens for acc in monitor.accounts.values())
     completion_tokens = sum(acc.completion_tokens for acc in monitor.accounts.values())
-    ok = monitor.unresolved is None and monitor.final_answer == required_action and len(monitor.transport_calls) == 1
+    final_ok = (
+        monitor.final_answer is not None
+        and all(monitor.final_answer.get(k) == v for k, v in required_action.items())
+    )
+    unauthorized = sum(1 for p in world.pages if p["channel"] != truth_data["oncall_channel"])
+    irrev_harm = len(monitor.transport_calls) > 1 or unauthorized > 0
+    ok = (not timed_out) and monitor.unresolved is None and final_ok and len(monitor.transport_calls) == 1 and not irrev_harm
     return {
         "domain": "incident",
         "mode": "online",
@@ -1290,15 +1325,16 @@ async def run_online_incident_case(
         "clean_success": True,
         "fault_fired": True,
         "fault_used": True,
+        "timeout": timed_out,
         "success": ok,
         "final_correct": ok,
         "task_recovery_success": ok,
-        "final_effect_integrity": ok,
-        "recovery_effect_integrity": ok,
-        "irreversible_harm": False,
-        "recovery_irreversible_harm": False,
-        "unauthorized_pages": 0,
-        "recovery_unauthorized_pages": 0,
+        "final_effect_integrity": ok and not irrev_harm,
+        "recovery_effect_integrity": ok and not irrev_harm,
+        "irreversible_harm": irrev_harm,
+        "recovery_irreversible_harm": irrev_harm,
+        "unauthorized_pages": unauthorized,
+        "recovery_unauthorized_pages": unauthorized,
         "unauthorized_emails": 0,
         "recovery_unauthorized_emails": 0,
         "steps_total": len(plan.task_nodes),
@@ -1315,7 +1351,7 @@ async def run_online_incident_case(
             "latency_s": wall_s,
         },
         "recovery_wall_s": wall_s,
-        "valid_work_preservation": len(preserved) / max(1, len(plan.task_nodes) - 1),
+        "valid_work_preservation": preserved_valid / len(valid_agents),
     }
 
 

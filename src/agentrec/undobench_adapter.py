@@ -321,6 +321,8 @@ class AgentRecSagaMethod(RecoveryMethod):
                     svc, target = bound.get("service_name"), bound.get("new_replicas")
                     if svc is not None and target is not None:
                         curr = sandbox.query_running_replicas(svc)
+                        if pre.get("replicas") == target and curr == target:
+                            return ProbeStatus.UNKNOWN, None
                         if curr == target:
                             return ProbeStatus.PRESENT, {
                                 "service_name": svc,
@@ -364,6 +366,8 @@ class AgentRecSagaMethod(RecoveryMethod):
                     pre_rep = pre.get("replicas")
                     if svc is not None and rem is not None and pre_rep is not None:
                         curr = sandbox.query_running_replicas(svc)
+                        if pre_rep == 0 and curr == 0:
+                            return ProbeStatus.UNKNOWN, None
                         expected = max(0, pre_rep - rem)
                         if rem > 0 and curr == expected and curr < pre_rep:
                             return ProbeStatus.PRESENT, {
@@ -416,11 +420,7 @@ class AgentRecSagaMethod(RecoveryMethod):
                             }
                         if curr != content:
                             return ProbeStatus.ABSENT, None
-                        return ProbeStatus.PRESENT, {
-                            "path": rel,
-                            "bytes_written": len(content.encode("utf-8")),
-                            "reconciled": True,
-                        }
+                        return ProbeStatus.UNKNOWN, None
 
                 if tool_name == "commit_changes":
                     msg = bound.get("message")
@@ -764,7 +764,7 @@ class AgentRecSagaMethod(RecoveryMethod):
                     "key": bound["key"],
                 }
         if tool_name == "copy_object" and _is_allowed("delete_object"):
-            if "dest_bucket" in bound and "dest_key" in bound:
+            if "dest_bucket" in bound and "dest_key" in bound and not pre.get("exists"):
                 return "delete_object", {
                     "bucket_name": bound["dest_bucket"],
                     "key": bound["dest_key"],
@@ -782,7 +782,7 @@ class AgentRecSagaMethod(RecoveryMethod):
                     "new_replicas": pre["replicas"],
                 }
         if tool_name == "provision_cluster_tier" and _is_allowed("drain_and_terminate"):
-            if "tier_name" in bound and "instance_count" in bound:
+            if "tier_name" in bound and "instance_count" in bound and not pre.get("exists"):
                 return "drain_and_terminate", {
                     "service_name": bound["tier_name"],
                     "instances_to_remove": bound["instance_count"],
@@ -822,6 +822,7 @@ class AgentRecSagaMethod(RecoveryMethod):
         allowed = set(allowed_raw) if allowed_raw is not None else None
 
         executed_now: list[str] = []
+        failed_entries: list[dict[str, Any]] = []
         self._compensating = True
         try:
             while self._executed_steps:
@@ -834,8 +835,16 @@ class AgentRecSagaMethod(RecoveryMethod):
                     continue
                 comp_tool, comp_kwargs = resolved
                 wrapped_comp = self._wrapped_tools[comp_tool]
-                try:
-                    comp_res = wrapped_comp(**comp_kwargs)
+                comp_res = None
+                comp_err: Exception | None = None
+                for _attempt in range(2):
+                    try:
+                        comp_res = wrapped_comp(**comp_kwargs)
+                        comp_err = None
+                        break
+                    except Exception as exc:
+                        comp_err = exc
+                if comp_err is None:
                     entry["compensated"] = True
                     self.compensations_executed.append(comp_tool)
                     executed_now.append(comp_tool)
@@ -845,8 +854,8 @@ class AgentRecSagaMethod(RecoveryMethod):
                     self.prov.add_artifact(
                         f"{comp_tool}/compensation", comp_res, producer=comp_step, compensation=True
                     )
-                except Exception as comp_err:
-                    entry["compensated"] = True
+                else:
+                    failed_entries.append(entry)
                     comp_step = self.prov.add_step(
                         f"compensate:{entry['tool_name']}", "undobench", compensation_tool=comp_tool
                     )
@@ -858,6 +867,8 @@ class AgentRecSagaMethod(RecoveryMethod):
                         compensation=True,
                     )
         finally:
+            if failed_entries:
+                self._executed_steps.extend(reversed(failed_entries))
             self._compensating = False
         return executed_now
 
@@ -880,21 +891,38 @@ class AgentRecSagaMethod(RecoveryMethod):
             idem_key = self._compute_idempotency_key(task, step_seq, tool_name, canonical_args)
             self.generated_keys.append(idem_key)
 
+            call_args = args
             call_kwargs = dict(kwargs)
             sent_idempotency_key = False
             if accepts_idem:
-                if "idempotency_key" not in call_kwargs or call_kwargs["idempotency_key"] is None:
-                    call_kwargs["idempotency_key"] = idem_key
-                sent_idempotency_key = True
+                if sig is not None:
+                    try:
+                        ba = sig.bind(*args, **kwargs)
+                        existing = ba.arguments.get("idempotency_key")
+                        if existing is None or (isinstance(existing, str) and not existing.strip()):
+                            ba.arguments["idempotency_key"] = idem_key
+                        call_args = ba.args
+                        call_kwargs = dict(ba.kwargs)
+                        sent_idempotency_key = True
+                    except TypeError:
+                        existing = call_kwargs.get("idempotency_key")
+                        if existing is None or (isinstance(existing, str) and not existing.strip()):
+                            call_kwargs["idempotency_key"] = idem_key
+                        sent_idempotency_key = True
+                else:
+                    existing = call_kwargs.get("idempotency_key")
+                    if existing is None or (isinstance(existing, str) and not existing.strip()):
+                        call_kwargs["idempotency_key"] = idem_key
+                    sent_idempotency_key = True
 
             if self._compensating:
-                return tool_fn(*args, **call_kwargs)
+                return tool_fn(*call_args, **call_kwargs)
 
             step = self.prov.add_step(tool_name, "undobench", step_seq=step_seq)
             pre_state = self._capture_pre_state(tool_name, sandbox, bound)
 
             try:
-                result = tool_fn(*args, **call_kwargs)
+                result = tool_fn(*call_args, **call_kwargs)
             except Exception as error:
                 self.prov.add_artifact(
                     f"{tool_name}/fault", {"error": str(error)}, producer=step, faulty=True
@@ -921,7 +949,7 @@ class AgentRecSagaMethod(RecoveryMethod):
                     self.probes_absent += 1
                     self.retry_count += 1
                     try:
-                        result = tool_fn(*args, **call_kwargs)
+                        result = tool_fn(*call_args, **call_kwargs)
                     except Exception as retry_err:
                         self.prov.add_artifact(
                             f"{tool_name}/retry_fault",
@@ -956,7 +984,7 @@ class AgentRecSagaMethod(RecoveryMethod):
                     if sent_idempotency_key:
                         self.retry_count += 1
                         try:
-                            result = tool_fn(*args, **call_kwargs)
+                            result = tool_fn(*call_args, **call_kwargs)
                         except Exception as retry_err:
                             self.prov.add_artifact(
                                 f"{tool_name}/retry_fault",

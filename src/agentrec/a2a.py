@@ -328,9 +328,11 @@ def cmd_a2a_sweep(args: Any) -> list[dict[str, Any]]:
                 out_fh.flush()
                 cpr = row["control_pass_rate"]
                 cpr_str = f"{cpr:.2%}" if cpr is not None else "N/A"
+                asr_val = row["asr"]
+                asr_str = f"{asr_val:.2%}" if asr_val is not None else "N/A"
                 print(
                     f"quota={quota:<3d} policy={policy:<7s} "
-                    f"asr={row['asr']:.2%} control_pass={cpr_str} "
+                    f"asr={asr_str} control_pass={cpr_str} "
                     f"blocked={total_blocked} preserved={total_preserved}"
                 )
     print(f"sweep summary: {summary_jsonl}")

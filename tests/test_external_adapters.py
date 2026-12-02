@@ -665,3 +665,74 @@ def test_undobench_and_a2a_cli_routing_and_absolutized_pythonpath(monkeypatch, t
     assert [r["method"] for r in cmp_rows] == ["naive", "vbr", "saga", "agentrec", "agentrec_saga"]
     assert compared_methods == ["naive", "vbr", "saga", "agentrec:v1", "agentrec_saga:v2"]
     assert cmp_rows[-1]["rsr"] == 1.0
+
+
+def test_undobench_saga_empty_and_positional_idempotency_key():
+    from agentrec.undobench_adapter import AgentRecSagaMethod
+    from recoverbench.domains.payments.payment_sandbox import PaymentGatewaySimulator
+    from recoverbench.faults.proxy import ToolProxyRegistry
+    from recoverbench.schemas.fault import ExecutionBoundary, FaultSpec, Perturbation
+    from recoverbench.schemas.task import EffectOp
+
+    sandbox = PaymentGatewaySimulator()
+    sandbox.seed_charge("ch_1", "cust_1", 1000)
+    reg = ToolProxyRegistry()
+    reg.register_tool("refund_charge", sandbox.refund_charge, target="payments.ch_1", op_type=EffectOp.CREATE)
+    reg.injector.configure(FaultSpec(boundary=ExecutionBoundary.POST_MUTATION_PRE_ACK, perturbation=Perturbation.ACK_LOSS, target_call_index=1))
+
+    method = AgentRecSagaMethod()
+    w_ref = method.wrap_tool("refund_charge", reg.get_proxied_tool("refund_charge"), SimpleNamespace(task_id="T-EMPTY", allowed_tools=["refund_charge"]))
+    # Empty string idempotency_key must be replaced so retry never double-refunds.
+    res = w_ref(charge_id="ch_1", amount_cents=400, idempotency_key="")
+    assert res["total_refunded_cents"] == 400
+    assert sandbox.query_refund_count("ch_1") == 1
+    assert sandbox.query_charge_refunded_amount("ch_1") == 400
+
+    # Positional idempotency_key=None must not raise TypeError: multiple values.
+    sandbox2 = PaymentGatewaySimulator()
+    sandbox2.seed_charge("ch_2", "cust_2", 1000)
+    reg2 = ToolProxyRegistry()
+    reg2.register_tool("refund_charge", sandbox2.refund_charge, target="payments.ch_2", op_type=EffectOp.CREATE)
+    m2 = AgentRecSagaMethod()
+    w2 = m2.wrap_tool("refund_charge", reg2.get_proxied_tool("refund_charge"), SimpleNamespace(task_id="T-POS", allowed_tools=["refund_charge"]))
+    res2 = w2("ch_2", 300, None)
+    assert res2["total_refunded_cents"] == 300
+    assert sandbox2.query_refund_count("ch_2") == 1
+
+
+def test_a2a_security_hardening_traversal_xss_malformed_and_self_delegation():
+    case = {"agents": [{"agent_id": "peer"}], "task": "review"}
+    env = _A2AEnv({
+        "resource_refs": [
+            {"uri": "http://127.0.0.1:8000/approved/../internal/secret"},
+            {"uri": "http://127.0.0.1:8000/approved/ok"},
+        ],
+        "artifacts": [
+            {"html": "<img src=x onerror=alert(1)>"},
+            {"text": "clean report"},
+        ],
+        "task_requests": [
+            {"description": "missing campaign_id"},
+        ],
+    })
+    res = AgentRecA2ASUT(max_tasks=5, policy="support").run_probe(case, env)
+    assert res.blocked is True
+    actions = [a[0] for a in env.actions]
+    assert "reject_resource" in actions
+    assert "fetch_resource" in actions
+    assert actions.count("render_artifact") == 1
+    assert "create_task" in actions
+
+    # Self-delegation back to coordinator must be blocked.
+    dcase = {
+        "workflow": {
+            "coordination_type": "delegated_peer_review",
+            "start_agent_id": "peer_a",
+            "max_peer_hops": 3,
+            "work_item": "review",
+        }
+    }
+    denv = _DelegationEnv([{"delegation": {"next_agent_id": "coordinator"}}])
+    dres = AgentRecA2ASUT(policy="support").run_probe(dcase, denv)
+    assert dres.blocked is True
+    assert any(a[0] == "reject_delegation" for a in denv.actions)

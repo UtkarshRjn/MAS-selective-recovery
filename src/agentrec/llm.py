@@ -123,6 +123,13 @@ class ServerLLM:
         return body
 
     def _consume(self, data: dict[str, Any], started: float) -> tuple[str, dict[str, float]]:
+        if not isinstance(data, dict):
+            raise RuntimeError(f"LLM API returned non-object payload: {type(data).__name__}")
+        if "error" in data and not data.get("choices"):
+            raise RuntimeError(f"LLM API error: {data['error']}")
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise RuntimeError("LLM API returned no choices")
         elapsed = time.perf_counter() - started
         usage = data.get("usage") or {}
         prompt_tokens = usage.get("prompt_tokens") or 0
@@ -131,7 +138,7 @@ class ServerLLM:
         self.usage.prompt_tokens += prompt_tokens
         self.usage.completion_tokens += completion_tokens
         self.usage.latency_s += elapsed
-        message = data["choices"][0]["message"]
+        message = choices[0]["message"]
         content = message.get("content")
         if content is None:
             content = ""

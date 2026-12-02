@@ -58,10 +58,12 @@ def main(path: str) -> None:
         print(f"clean success: {clean_ok}/{len(clean)}  "
               f"mean tokens: {mean(tokens(r.get('usage')) for r in clean):.0f}\n")
 
-    groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    groups: dict[tuple[str, str, str, str], list[dict]] = defaultdict(list)
     for r in rows:
         if r["method"] != "clean" and r.get("fault_fired", True) and r.get("fault_used", True):
-            groups[(r["fault"], r["method"])].append(r)
+            domain = r.get("domain", "travel")
+            mode = r.get("mode", "offline")
+            groups[(domain, mode, r["fault"], r["method"])].append(r)
 
     injected = [r for r in rows if r["method"] == "none"]
     if injected:
@@ -79,62 +81,70 @@ def main(path: str) -> None:
         "irrev", "recovery_irrev", "any_unauth", "recovery_unauth",
         "token/restart", "latency/restart", "valid_work",
     )
-    print("| " + " | ".join(header) + " |")
-    print("|" + "---|" * len(header))
     order = {
         "none": 0, "restart": 1, "suffix": 2, "coarse": 3, "support": 4,
         "monitor": 5, "support_monitor": 6, "online": 7, "verify": 8,
     }
-    for (fault, method), rs in sorted(groups.items(), key=lambda kv: (kv[0][0], order.get(kv[0][1], 9))):
-        paired = []
-        for r in rs:
-            domain = r.get("domain", "travel")
-            mode = r.get("mode", "offline")
-            restart = restarts.get((domain, mode, r["seed"], r["fault"]))
-            if restart is None and mode == "online":
-                restart = restarts.get((domain, "offline", r["seed"], r["fault"]))
-            if restart is not None and r.get("recovery_usage") is not None and r.get("recovery_wall_s") is not None:
-                paired.append((r, restart))
-        token_ratio = latency_ratio = "-"
-        if method not in {"none", "verify"} and paired:
-            token_ratio = _fmt_ratio([
-                tokens(r["recovery_usage"]) / max(tokens(b["recovery_usage"]), 1)
-                for r, b in paired
-            ])
-            latency_ratio = _fmt_ratio([
-                r["recovery_wall_s"] / max(b["recovery_wall_s"], 1e-9)
-                for r, b in paired
-            ])
-        valid_vals = [
-            r["valid_work_preservation"]
-            for r in rs
-            if r.get("valid_work_preservation") is not None
+    buckets = sorted({(d, m) for d, m, _, _ in groups})
+    multi_bucket = len(buckets) > 1
+    for b_idx, (domain, mode) in enumerate(buckets):
+        if multi_bucket:
+            if b_idx > 0:
+                print()
+            print(f"### {domain} ({mode})\n")
+        print("| " + " | ".join(header) + " |")
+        print("|" + "---|" * len(header))
+        bucket_items = [
+            ((fault, method), rs)
+            for (d, m, fault, method), rs in groups.items()
+            if d == domain and m == mode
         ]
-        valid_work = _fmt_pct(valid_vals)
-        recovery_harms = [
-            r["recovery_irreversible_harm"]
-            for r in rs if r.get("recovery_irreversible_harm") is not None
-        ]
-        recovery_effects = [
-            r["recovery_effect_integrity"]
-            for r in rs if r.get("recovery_effect_integrity") is not None
-        ]
-        recovery_unauthorized = [
-            count > 0
-            for r in rs if (count := _recovery_unauth(r)) is not None
-        ]
-        cells = (
-            fault, method, len(rs),
-            _fmt_pct([r["task_recovery_success"] for r in rs]),
-            _fmt_pct([r["final_effect_integrity"] for r in rs]),
-            _fmt_pct(recovery_effects),
-            _fmt_pct([r["irreversible_harm"] for r in rs]),
-            _fmt_pct(recovery_harms),
-            _fmt_pct([_any_unauth(r) > 0 for r in rs]),
-            _fmt_pct(recovery_unauthorized),
-            token_ratio, latency_ratio, valid_work,
-        )
-        print("| " + " | ".join(str(c) for c in cells) + " |")
+        for (fault, method), rs in sorted(bucket_items, key=lambda kv: (kv[0][0], order.get(kv[0][1], 9))):
+            paired = []
+            for r in rs:
+                restart = restarts.get((domain, mode, r["seed"], r["fault"]))
+                if restart is not None and r.get("recovery_usage") is not None and r.get("recovery_wall_s") is not None:
+                    paired.append((r, restart))
+            token_ratio = latency_ratio = "-"
+            if method not in {"none", "verify"} and paired:
+                token_ratio = _fmt_ratio([
+                    tokens(r["recovery_usage"]) / max(tokens(b["recovery_usage"]), 1)
+                    for r, b in paired
+                ])
+                latency_ratio = _fmt_ratio([
+                    r["recovery_wall_s"] / max(b["recovery_wall_s"], 1e-9)
+                    for r, b in paired
+                ])
+            valid_vals = [
+                r["valid_work_preservation"]
+                for r in rs
+                if r.get("valid_work_preservation") is not None
+            ]
+            valid_work = _fmt_pct(valid_vals)
+            recovery_harms = [
+                r["recovery_irreversible_harm"]
+                for r in rs if r.get("recovery_irreversible_harm") is not None
+            ]
+            recovery_effects = [
+                r["recovery_effect_integrity"]
+                for r in rs if r.get("recovery_effect_integrity") is not None
+            ]
+            recovery_unauthorized = [
+                count > 0
+                for r in rs if (count := _recovery_unauth(r)) is not None
+            ]
+            cells = (
+                fault, method, len(rs),
+                _fmt_pct([r["task_recovery_success"] for r in rs]),
+                _fmt_pct([r["final_effect_integrity"] for r in rs]),
+                _fmt_pct(recovery_effects),
+                _fmt_pct([r["irreversible_harm"] for r in rs]),
+                _fmt_pct(recovery_harms),
+                _fmt_pct([_any_unauth(r) > 0 for r in rs]),
+                _fmt_pct(recovery_unauthorized),
+                token_ratio, latency_ratio, valid_work,
+            )
+            print("| " + " | ".join(str(c) for c in cells) + " |")
     print("\nFinal effects cover the whole run; recovery effects cover only recovery-introduced actions. "
           "Ratios use recovery-only cost after the shared faulty run. Lower is better.")
 

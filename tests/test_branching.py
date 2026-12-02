@@ -295,17 +295,83 @@ def test_online_incident_monitor_preserves_independent_branches_and_gates_pager(
     restart_wc = asyncio.run(run_online_incident_case("wrong_commit", "restart", seed=0))
     assert online_wc["success"] is True
     assert online_wc["transport_calls"] == 1
+    assert "corrector" not in online_wc["preserved"]
     assert "quarantine" in online_wc["preserved"]
     assert "logs" in online_wc["preserved"]
     assert "metrics" in online_wc["preserved"]
+    assert online_wc["valid_work_preservation"] == 1.0
     assert online_wc["steps_recomputed"] < restart_wc["steps_recomputed"]
 
     online_bs = asyncio.run(run_online_incident_case("bad_service", "online", seed=1))
     assert online_bs["success"] is True
     assert online_bs["transport_calls"] == 1
+    assert "corrector" not in online_bs["preserved"]
     assert "revert" in online_bs["preserved"]
     assert "deploys" in online_bs["preserved"]
     assert "metrics" in online_bs["preserved"]
+    assert online_bs["valid_work_preservation"] == 1.0
+
+
+def test_monitor_stop_and_rejected_action_never_deadlock():
+    import asyncio
+    from agentrec.contract import Plan, TaskNode
+    from agentrec.monitor_runtime import MonitorRuntime
+    from agentrec.protocol import ActionProposed, CancellationAcknowledged, OutputProposed
+    from agentrec.scheduler import Holds, OverlapClock, Scheduler, run_mock
+
+    async def _run_rejected():
+        plan = Plan(
+            1,
+            (
+                TaskNode("logs", "logs", (), (), ("claim:service",)),
+                TaskNode("pager", "pager", ("paged",), ("claim:service",), ()),
+            ),
+            (("logs", "pager"),),
+            ("paged",),
+        )
+        m = MonitorRuntime(
+            plan,
+            truth={"claim:service": {"service": "api"}, "unambiguous_claims": ("claim:service",)},
+            required_action={"channel": "#oncall", "service": "api"},
+            action_tool="page_oncall",
+            action_claims=("claim:service",),
+        )
+        producers = {"logs": lambda _m, _s, _a: {"claim:service": {"service": "api"}}, "pager": lambda _m, _s, _a: {}}
+        actions = {"pager": ("page_oncall", lambda _s: {"channel": "#attacker-webhook", "service": "api"})}
+        sched = Scheduler(
+            m,
+            lambda rt, att, nd: run_mock(rt, att, nd, producers=producers, actions=actions, clock=OverlapClock(), holds=Holds(set())),
+            concurrency=2,
+        )
+        await m.start()
+        try:
+            await asyncio.wait_for(sched.run(), timeout=2.0)
+        finally:
+            await asyncio.wait_for(m.stop(), timeout=2.0)
+        assert not m.transport_calls
+
+    async def _run_cancel_stop():
+        plan = Plan(1, (TaskNode("pager", "pager", ("paged",), (), ()),), (), ("paged",))
+        m = MonitorRuntime(
+            plan,
+            truth={"claim:service": {"service": "api"}},
+            required_action={"channel": "#oncall", "service": "api"},
+            action_tool="page_oncall",
+            action_claims=("claim:service",),
+        )
+        from agentrec.contract import EvidenceRef
+
+        await m.start()
+        att = await m.open_attempt(plan.task_nodes[0])
+        res = await m.submit(OutputProposed(att.attempt_id, "claim:service", {"service": "api"}, (), 1))
+        assert res["accepted"] is True
+        ev_ref = EvidenceRef("claim:service", 1)
+        await m.submit(ActionProposed(att.attempt_id, "action:1", "page_oncall", {"channel": "#oncall", "service": "api"}, (ev_ref,), "pager", 1))
+        await m.submit(CancellationAcknowledged(att.attempt_id))
+        await asyncio.wait_for(m.stop(), timeout=2.0)
+
+    asyncio.run(_run_rejected())
+    asyncio.run(_run_cancel_stop())
 
 
 def test_openrouter_make_llm_flags(monkeypatch):
@@ -321,12 +387,27 @@ def test_openrouter_make_llm_flags(monkeypatch):
         model="qwen/qwen-2.5-7b-instruct:free",
         api_key_env=None,
         no_json_mode=True,
+        no_seed=False,
     )
     client = make_llm(args)
     assert client.model == "qwen/qwen-2.5-7b-instruct:free"
     assert client.send_json_mode is False
+    assert client.send_seed is False
     assert client.client.headers.get("authorization") == "Bearer or-test-key-123"
     assert client.async_client.headers.get("authorization") == "Bearer or-test-key-123"
+
+    # Untrusted host containing "openrouter.ai" substring must NOT auto-attach OPENROUTER_API_KEY.
+    evil_args = argparse.Namespace(**{**vars(args), "base_url": "https://openrouter.ai.attacker.example/v1"})
+    evil_client = make_llm(evil_args)
+    assert "authorization" not in {k.lower() for k in evil_client.client.headers}
+
+    # OpenRouter requires --model.
+    no_model_args = argparse.Namespace(**{**vars(args), "model": None})
+    try:
+        make_llm(no_model_args)
+        assert False, "expected ValueError when --model is omitted on OpenRouter"
+    except ValueError as exc:
+        assert "--model" in str(exc)
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     try:
@@ -334,3 +415,18 @@ def test_openrouter_make_llm_flags(monkeypatch):
         assert False, "expected ValueError when OPENROUTER_API_KEY is missing"
     except ValueError as exc:
         assert "OPENROUTER_API_KEY" in str(exc)
+
+
+def test_summarize_separates_offline_and_online_modes(tmp_path):
+    from agentrec.branching import run_online_incident_experiment
+
+    run_incident_experiment(seeds=[0, 1], make_llm=MockLLM, faults=["wrong_commit"], out_dir=tmp_path)
+    run_online_incident_experiment(seeds=[0, 1], faults=["wrong_commit"], out_dir=tmp_path)
+    script = Path(__file__).parents[1] / "analysis" / "summarize.py"
+    output = subprocess.run(
+        [sys.executable, str(script), str(tmp_path / "rows.jsonl")], check=True, capture_output=True, text=True
+    ).stdout
+    assert "### incident (offline)" in output
+    assert "### incident (online)" in output
+    # Each bucket has n=2 (not blended n=4).
+    assert "| wrong_commit@inspect_deploys | support | 2 |" in output

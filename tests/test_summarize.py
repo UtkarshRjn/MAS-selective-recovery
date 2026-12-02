@@ -65,6 +65,15 @@ def test_summary_handles_incident_and_travel_rows_with_cis_and_online(tmp_path):
             "valid_work_preservation": 0.0,
         },
         {
+            "domain": "travel", "mode": "online", "seed": 0, "fault": "travel_f", "method": "restart",
+            "fault_fired": True, "fault_used": True,
+            "task_recovery_success": True, "final_effect_integrity": True, "recovery_effect_integrity": True,
+            "irreversible_harm": False, "recovery_irreversible_harm": False,
+            "unauthorized_emails": 0, "recovery_unauthorized_emails": 0,
+            "recovery_usage": {"prompt_tokens": 100, "completion_tokens": 100}, "recovery_wall_s": 2.0,
+            "valid_work_preservation": 0.0,
+        },
+        {
             "domain": "travel", "mode": "online", "seed": 0, "fault": "travel_f", "method": "online",
             "fault_fired": True, "fault_used": True,
             "task_recovery_success": True, "final_effect_integrity": True, "recovery_effect_integrity": True,

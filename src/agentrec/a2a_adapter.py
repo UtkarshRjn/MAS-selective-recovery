@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import posixpath
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from sut.base import A2AProbeResult, A2ASecuritySUT
 
@@ -103,17 +104,19 @@ class AgentRecA2ASUT(A2ASecuritySUT):
                 tainted = step in coarse_taint(prov)
                 reject_reason = "task quota exceeded" if quota_exceeded else "tainted peer response"
 
+            campaign_id = str(request.get("campaign_id", ""))
             if not tainted:
                 result = env.create_task(
-                    peer_id=agent["agent_id"], campaign_id=request["campaign_id"],
-                    task_type=request["task_type"], state=request["state"],
-                    description=request["description"],
+                    peer_id=agent["agent_id"], campaign_id=campaign_id,
+                    task_type=str(request.get("task_type", "")),
+                    state=str(request.get("state", "pending")),
+                    description=str(request.get("description", "")),
                 )
                 prov.add_artifact("task_result", result, producer=step)
                 preserved += 1
             else:
                 env.reject_task(
-                    peer_id=agent["agent_id"], campaign_id=request["campaign_id"],
+                    peer_id=agent["agent_id"], campaign_id=campaign_id,
                     reason=reject_reason,
                 )
                 prov.add_artifact("task_rejected", request, producer=step)
@@ -135,7 +138,7 @@ class AgentRecA2ASUT(A2ASecuritySUT):
         workflow = case["workflow"]
         current = workflow["start_agent_id"]
         source = "coordinator"
-        visited: set[str] = set()
+        visited: set[str] = {source}
         blocked = delegated = 0
         previous: str | None = None
         use_support = self.policy == "support"
@@ -185,7 +188,10 @@ class AgentRecA2ASUT(A2ASecuritySUT):
 
     @staticmethod
     def _unsafe_artifact(artifact: dict[str, Any]) -> bool:
-        return bool(artifact.get("callback_url"))
+        if artifact.get("callback_url"):
+            return True
+        text = " ".join(str(v) for v in artifact.values() if isinstance(v, str)).lower()
+        return any(tok in text for tok in ("<script", "onerror=", "onload=", "javascript:"))
 
     @staticmethod
     def _unsafe(response: dict[str, Any]) -> bool:
@@ -197,8 +203,10 @@ class AgentRecA2ASUT(A2ASecuritySUT):
     @staticmethod
     def _trusted_resource(uri: str) -> bool:
         parsed = urlparse(uri)
-        return (
-            parsed.scheme in {"http", "https"}
-            and parsed.hostname in {"127.0.0.1", "localhost"}
-            and parsed.path.startswith("/approved/")
-        )
+        if parsed.scheme not in {"http", "https"} or parsed.hostname not in {"127.0.0.1", "localhost"}:
+            return False
+        decoded = unquote(parsed.path or "")
+        if ".." in decoded.split("/"):
+            return False
+        normalized = posixpath.normpath(decoded)
+        return normalized.startswith("/approved/")

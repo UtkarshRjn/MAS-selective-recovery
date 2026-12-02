@@ -91,6 +91,14 @@ class Scheduler:
             self._reap()
             async with self.monitor.lock:
                 quiet = self.monitor.settled and not self.tasks
+                if not quiet and not self.tasks:
+                    version = self.monitor.plan.version
+                    all_launched = all(
+                        (version, node.task_id) in self.launched or node.task_id in self.monitor.carried_forward
+                        for node in self.monitor.plan.task_nodes
+                    )
+                    if all_launched and not self.monitor.has_pending_work_locked():
+                        quiet = True
             if quiet:
                 return
             if not self.tasks:

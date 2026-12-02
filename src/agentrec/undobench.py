@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -127,13 +128,13 @@ def cmd_undo_compare(args: Any) -> list[dict[str, Any]]:
     else:
         methods = DEFAULT_COMPARE_METHODS
 
-    out_root = Path(getattr(args, "out", "results")).resolve() / "undobench_compare"
+    out_root = Path(getattr(args, "out", "results")).resolve() / f"undobench_compare_{time.strftime('%Y%m%d_%H%M%S')}"
     out_root.mkdir(parents=True, exist_ok=True)
     dry_run = bool(getattr(args, "dry_run", False))
 
     rows: list[dict[str, Any]] = []
-    for method in methods:
-        method_out = out_root / method
+    for idx, method in enumerate(methods):
+        method_out = out_root / f"{idx:02d}_{method}"
         method_out.mkdir(parents=True, exist_ok=True)
         trial_args = SimpleNamespace(
             data=args.data,

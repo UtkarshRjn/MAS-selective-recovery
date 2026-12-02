@@ -63,24 +63,35 @@ RECOVER = {
 }
 
 
-def make_llm(args: argparse.Namespace) -> LLM:
+def make_llm(args: argparse.Namespace, *, seed_override: int | None = None) -> LLM:
     if args.llm == "mock":
         return MockLLM()
-    key_env = getattr(args, "api_key_env", None)
+    from urllib.parse import urlsplit
+
     base_url = args.base_url
-    if not key_env and "openrouter.ai" in base_url.lower():
+    parsed = urlsplit(base_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError(f"Invalid --base-url {base_url!r}: expected http(s) URL with hostname.")
+    is_openrouter = parsed.scheme == "https" and parsed.hostname.lower() == "openrouter.ai"
+    key_env = getattr(args, "api_key_env", None)
+    if not key_env and is_openrouter:
         key_env = "OPENROUTER_API_KEY"
+    model = getattr(args, "model", None)
+    if is_openrouter and not model:
+        raise ValueError("OpenRouter requires --model (for example, a free model ID).")
     api_key: str | None = None
     if key_env:
         api_key = os.environ.get(key_env, "").strip() or None
         if api_key is None:
             raise ValueError(f"Environment variable {key_env} is not set.")
+    no_seed = getattr(args, "no_seed", False) or is_openrouter
     return ServerLLM(
         base_url=base_url,
         temperature=args.temperature,
-        seed=args.llm_seed,
-        model=getattr(args, "model", None),
+        seed=args.llm_seed if seed_override is None else seed_override,
+        model=model,
         api_key=api_key,
+        send_seed=not no_seed,
         send_json_mode=not getattr(args, "no_json_mode", False),
     )
 
@@ -310,12 +321,10 @@ def cmd_online_qwen(args: argparse.Namespace) -> None:
     wanted = {part for part in args.shapes.split(",") if part}
     shapes = tuple(pair for pair in GRAPH_SLICE if pair[0] in wanted)
     faults = tuple(part for part in args.faults.split(",") if part in FAULTS)
-    def make_llm(seed: int):
-        if args.llm == "mock":
-            return MockLLM()
-        return ServerLLM(base_url=args.base_url, temperature=args.temperature, seed=seed)
+    def make_seeded_llm(seed: int):
+        return make_llm(args, seed_override=seed)
 
-    rows = asyncio.run(evaluate_qwen(make_llm, seeds, shapes, faults))
+    rows = asyncio.run(evaluate_qwen(make_seeded_llm, seeds, shapes, faults))
     print(format_qwen(rows))
     out = Path(args.out) / f"online-qwen-{args.llm}"
     out.mkdir(parents=True, exist_ok=True)
@@ -360,9 +369,17 @@ def cmd_branching(args: argparse.Namespace) -> None:
         if faults is not None:
             online_faults = [f.split("@", 1)[0] for f in faults if f.split("@", 1)[0] in ONLINE_INCIDENT_FAULTS]
             if not online_faults:
-                online_faults = list(ONLINE_INCIDENT_FAULTS)
-        rows = run_online_incident_experiment(seeds, faults=online_faults, out_dir=out_dir)
-        print(f"online incident rows: {len(rows)}")
+                print("online incident mode skipped: no selected faults apply to online mode")
+                online_faults = []
+        if online_faults is None or online_faults:
+            online_policies = None
+            if methods is not None:
+                from .branching import ONLINE_INCIDENT_POLICIES
+                filtered = [m for m in methods if m in ONLINE_INCIDENT_POLICIES]
+                if filtered:
+                    online_policies = filtered
+            rows = run_online_incident_experiment(seeds, faults=online_faults, policies=online_policies, out_dir=out_dir)
+            print(f"online incident rows: {len(rows)}")
     print(f"done -> {out_dir}")
 
 
@@ -371,8 +388,9 @@ def main() -> None:
     p.add_argument("--llm", choices=("server", "mock"), default="server")
     p.add_argument("--base-url", default="http://localhost:8080/v1")
     p.add_argument("--model", default=None, help="model ID for OpenAI-compatible or OpenRouter endpoints")
-    p.add_argument("--api-key-env", default=None, help="environment variable holding Bearer token (defaults to OPENROUTER_API_KEY on openrouter.ai)")
+    p.add_argument("--api-key-env", default=None, help="environment variable holding Bearer token (defaults to OPENROUTER_API_KEY on https://openrouter.ai)")
     p.add_argument("--no-json-mode", action="store_true", help="omit response_format=json_object for free/custom endpoints that reject it")
+    p.add_argument("--no-seed", action="store_true", help="omit seed parameter for providers that reject it")
     p.add_argument("--temperature", type=float, default=0.0)
     p.add_argument("--llm-seed", type=int, default=0)
     p.add_argument("--seed", type=int, default=0, help="first task seed")
@@ -492,7 +510,7 @@ def main() -> None:
     ut.add_argument("--recovery", default="naive")
     ut.add_argument("--task")
     ut.add_argument("--seeds", default="42")
-    ut.add_argument("--model")
+    ut.add_argument("--model", default=argparse.SUPPRESS)
     ut.add_argument("--dry-run", action="store_true")
     ut.set_defaults(fn=cmd_undo_trial)
     uc = usub.add_parser("compare", help="compare UndoBench baselines against agentrec and agentrec_saga")
@@ -500,7 +518,7 @@ def main() -> None:
     uc.add_argument("--task")
     uc.add_argument("--seeds", default="42")
     uc.add_argument("--methods", default=None, help="comma-separated methods (default: naive,vbr,saga,agentrec,agentrec_saga)")
-    uc.add_argument("--model")
+    uc.add_argument("--model", default=argparse.SUPPRESS)
     uc.add_argument("--dry-run", action="store_true")
     uc.set_defaults(fn=cmd_undo_compare)
 
