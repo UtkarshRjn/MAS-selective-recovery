@@ -80,26 +80,37 @@ def make_llm(args: argparse.Namespace, *, seed_override: int | None = None) -> L
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         raise ValueError(f"Invalid --base-url {base_url!r}: expected http(s) URL with hostname.")
     is_openrouter = parsed.scheme == "https" and parsed.hostname.lower() == "openrouter.ai"
+    key_file = getattr(args, "api_key_file", None)
     key_env = getattr(args, "api_key_env", None)
-    if not key_env and is_openrouter:
+    if not key_file and not key_env and is_openrouter:
         key_env = "OPENROUTER_API_KEY"
     model = getattr(args, "model", None)
     if is_openrouter and not model:
         raise ValueError("OpenRouter requires --model (for example, a free model ID).")
     api_key: str | None = None
-    if key_env:
+    if key_file:
+        api_key = Path(key_file).read_text(encoding="utf-8").strip() or None
+        if api_key is None:
+            raise ValueError(f"API key file {key_file!r} is empty.")
+    elif key_env:
         api_key = os.environ.get(key_env, "").strip() or None
         if api_key is None:
             raise ValueError(f"Environment variable {key_env} is not set.")
     no_seed = getattr(args, "no_seed", False) or is_openrouter
+    min_interval = getattr(args, "min_interval", None)
+    if min_interval is None:
+        min_interval = 3.2 if (is_openrouter and str(model or "").endswith(":free")) else 0.0
     return ServerLLM(
         base_url=base_url,
         temperature=args.temperature,
         seed=args.llm_seed if seed_override is None else seed_override,
+        max_tokens=getattr(args, "max_tokens", 768),
         model=model,
         api_key=api_key,
         send_seed=not no_seed,
         send_json_mode=not getattr(args, "no_json_mode", False),
+        max_retries=6 if is_openrouter else 3,
+        min_interval_s=min_interval,
     )
 
 
@@ -425,6 +436,9 @@ def main() -> None:
     p.add_argument("--base-url", default="http://localhost:8080/v1")
     p.add_argument("--model", default=None, help="model ID for OpenAI-compatible or OpenRouter endpoints")
     p.add_argument("--api-key-env", default=None, help="environment variable holding Bearer token (defaults to OPENROUTER_API_KEY on https://openrouter.ai)")
+    p.add_argument("--api-key-file", default=None, help="path to file holding Bearer token")
+    p.add_argument("--max-tokens", type=int, default=768, help="max completion tokens per LLM call")
+    p.add_argument("--min-interval", type=float, default=None, help="minimum seconds between LLM requests (auto 3.2s on OpenRouter :free)")
     p.add_argument("--no-json-mode", action="store_true", help="omit response_format=json_object for free/custom endpoints that reject it")
     p.add_argument("--no-seed", action="store_true", help="omit seed parameter for providers that reject it")
     p.add_argument("--temperature", type=float, default=0.0)

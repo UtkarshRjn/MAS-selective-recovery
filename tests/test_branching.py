@@ -917,3 +917,62 @@ def test_server_llm_429_retry_and_finish_reason_length():
     llm2.client = httpx.Client(base_url="https://example.test/v1", transport=httpx.MockTransport(trunc_handler))
     with pytest.raises(RuntimeError, match="finish_reason=length"):
         llm2.chat("tester", [{"role": "user", "content": "hi"}])
+
+    # Transient finish_reason=length escalates max_tokens once and recovers cleanly.
+    seen_max: list[int] = []
+
+    def recover_trunc_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_max.append(body["max_tokens"])
+        if len(seen_max) == 1:
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": None}, "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 768},
+            })
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "{\"recovered\": true}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 20},
+        })
+
+    llm3 = ServerLLM(base_url="https://example.test/v1", max_tokens=768)
+    llm3.client = httpx.Client(base_url="https://example.test/v1", transport=httpx.MockTransport(recover_trunc_handler))
+    assert llm3.chat("tester", [{"role": "user", "content": "hi"}]) == {"recovered": True}
+    assert seen_max == [768, 8192]
+
+
+def test_openrouter_key_file_pacing_and_ratelimit_reset(tmp_path):
+    import time
+    from types import SimpleNamespace
+    import httpx
+    from agentrec.llm import _retry_delay
+    from agentrec.runner import make_llm
+
+    key_file = tmp_path / "key.txt"
+    key_file.write_text("sk-or-test-key\n", encoding="utf-8")
+    args = SimpleNamespace(
+        llm="server",
+        base_url="https://openrouter.ai/api/v1",
+        model="google/gemma-4-31b-it:free",
+        api_key_file=str(key_file),
+        api_key_env=None,
+        max_tokens=2048,
+        min_interval=None,
+        no_json_mode=False,
+        no_seed=False,
+        temperature=0.0,
+        llm_seed=0,
+    )
+    llm = make_llm(args)
+    assert llm.client.headers["authorization"] == "Bearer sk-or-test-key"
+    assert llm.max_tokens == 2048
+    assert llm.min_interval_s == 3.2
+    assert llm.max_retries == 6
+
+    args.min_interval = 6.6
+    llm2 = make_llm(args)
+    assert llm2.min_interval_s == 6.6
+
+    reset_ms = str(int((time.time() + 12.0) * 1000))
+    resp = httpx.Response(429, headers={"X-RateLimit-Reset": reset_ms})
+    delay = _retry_delay(resp, 0)
+    assert 10.0 <= delay <= 15.0

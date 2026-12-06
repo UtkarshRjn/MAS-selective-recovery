@@ -71,10 +71,23 @@ def _retry_delay(resp: httpx.Response, attempt: int) -> float:
     header = resp.headers.get("Retry-After")
     if header is not None:
         try:
-            return min(max(float(header), 0.0), 30.0)
+            return min(max(float(header), 0.0), 65.0)
         except ValueError:
             pass
-    return min(0.5 * (2 ** attempt), 30.0)
+    reset = resp.headers.get("X-RateLimit-Reset")
+    if reset is not None:
+        try:
+            val = float(reset)
+            if val > 1e11:
+                val = val / 1000.0
+            wait = val - time.time() + 0.5
+            if wait > 0:
+                return min(max(wait, 0.5), 65.0)
+        except ValueError:
+            pass
+    if resp.status_code == 429:
+        return min(4.0 * (2 ** attempt), 60.0)
+    return min(1.0 * (2 ** attempt), 30.0)
 
 
 class ServerLLM:
@@ -98,6 +111,7 @@ class ServerLLM:
         send_json_mode: bool = True,
         token_limit_field: str = "max_tokens",
         max_retries: int = 3,
+        min_interval_s: float = 0.0,
     ) -> None:
         if token_limit_field not in {"max_tokens", "max_completion_tokens"}:
             raise ValueError("Unsupported token limit field")
@@ -106,6 +120,8 @@ class ServerLLM:
         self.send_json_mode = send_json_mode
         self.token_limit_field = token_limit_field
         self.max_retries = max_retries
+        self.min_interval_s = max(0.0, float(min_interval_s))
+        self._last_request_ts = 0.0
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.client = httpx.Client(base_url=base_url, timeout=timeout_s, headers=headers)
         self.async_client = httpx.AsyncClient(base_url=base_url, timeout=timeout_s, headers=headers)
@@ -134,8 +150,23 @@ class ServerLLM:
             body["model"] = self.model
         return body
 
+    def _pace(self) -> None:
+        if self.min_interval_s > 0 and self._last_request_ts > 0:
+            wait = self.min_interval_s - (time.monotonic() - self._last_request_ts)
+            if wait > 0:
+                time.sleep(wait)
+        self._last_request_ts = time.monotonic()
+
+    async def _apace(self) -> None:
+        if self.min_interval_s > 0 and self._last_request_ts > 0:
+            wait = self.min_interval_s - (time.monotonic() - self._last_request_ts)
+            if wait > 0:
+                await asyncio.sleep(wait)
+        self._last_request_ts = time.monotonic()
+
     def _post(self, body: dict[str, Any]) -> httpx.Response:
         for attempt in range(self.max_retries + 1):
+            self._pace()
             resp = self.client.post("/chat/completions", json=body)
             if resp.status_code not in _RETRY_STATUSES or attempt == self.max_retries:
                 resp.raise_for_status()
@@ -145,6 +176,7 @@ class ServerLLM:
 
     async def _apost(self, body: dict[str, Any]) -> httpx.Response:
         for attempt in range(self.max_retries + 1):
+            await self._apace()
             resp = await self.async_client.post("/chat/completions", json=body)
             if resp.status_code not in _RETRY_STATUSES or attempt == self.max_retries:
                 resp.raise_for_status()
@@ -204,7 +236,15 @@ class ServerLLM:
         body = self._body(messages, json_mode=True, max_tokens=None)
         t0 = time.perf_counter()
         resp = self._post(body)
-        raw, usage, finish_reason = self._consume(resp.json(), t0)
+        try:
+            raw, usage, finish_reason = self._consume(resp.json(), t0)
+        except RuntimeError as exc:
+            if "finish_reason=length" not in str(exc) or self.max_tokens >= 16384:
+                raise
+            retry_body = self._body(messages, json_mode=True, max_tokens=max(self.max_tokens * 4, 8192))
+            t1 = time.perf_counter()
+            resp2 = self._post(retry_body)
+            raw, usage, finish_reason = self._consume(resp2.json(), t1)
         result = parse_json_object(raw)
         self.recorded_calls.append({
             "agent": agent,
@@ -220,7 +260,15 @@ class ServerLLM:
         body = self._body(messages, json_mode=True, max_tokens=None)
         t0 = time.perf_counter()
         resp = await self._apost(body)
-        raw, usage, finish_reason = self._consume(resp.json(), t0)
+        try:
+            raw, usage, finish_reason = self._consume(resp.json(), t0)
+        except RuntimeError as exc:
+            if "finish_reason=length" not in str(exc) or self.max_tokens >= 16384:
+                raise
+            retry_body = self._body(messages, json_mode=True, max_tokens=max(self.max_tokens * 4, 8192))
+            t1 = time.perf_counter()
+            resp2 = await self._apost(retry_body)
+            raw, usage, finish_reason = self._consume(resp2.json(), t1)
         result = parse_json_object(raw)
         self.recorded_calls.append({
             "agent": agent,
