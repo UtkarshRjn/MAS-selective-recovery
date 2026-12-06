@@ -1,0 +1,1455 @@
+{
+  "code": {
+    "git_dirty": false,
+    "git_sha": "6eb816f7e8ad0136c3cf14260c6a384c43c1cfcc",
+    "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "python": "3.14.0"
+  },
+  "config_sha256": "b0019e6156f33c5a9d5280704fa52ec755e5c99eac831d897445de25257dfe4f",
+  "created": "2026-12-06T06:18:03.718847+00:00",
+  "frozen": {
+    "cases": {
+      "G": {
+        "answer_claims": [
+          "schedule",
+          "booked"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 3.0,
+        "description": "Locally valid flight, check-in, and transfer claims violate a global schedule invariant.",
+        "eager_claims": [],
+        "family": "G",
+        "faults": [
+          {
+            "claim": "flight",
+            "description": "flight agent keeps the preferred flight without checking the connection",
+            "fault_id": "preferred",
+            "persistence": "transient",
+            "task": "flight"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "preferred"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "local_commit_ambiguous",
+            "params": {},
+            "triggers": {},
+            "trust_model": "local_commit",
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "preferred"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "global_settle_ambiguous",
+            "params": {},
+            "triggers": {},
+            "trust_model": "global_settle",
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "preferred"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "revocable_attributed",
+            "params": {
+              "attributed": true
+            },
+            "triggers": {},
+            "trust_model": "revocable",
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "preferred"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "global_settle_attributed",
+            "params": {
+              "attributed": true
+            },
+            "triggers": {},
+            "trust_model": "global_settle",
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:41c259c77d378156b315",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "flight_agent",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "flight",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "flight"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "hotel_agent",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "hotel",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "checkin"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "transfer_agent",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "transfer",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "transfer_minutes"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "planner",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [
+              "flight",
+              "checkin",
+              "transfer_minutes"
+            ],
+            "task_id": "schedule",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "schedule"
+            ]
+          },
+          {
+            "actions": [
+              "book_flight"
+            ],
+            "agent": "booker",
+            "duration": 1,
+            "late_reads": [],
+            "reads": [
+              "schedule"
+            ],
+            "task_id": "book",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "booked"
+            ]
+          }
+        ],
+        "suite": "boundary",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "H": {
+        "answer_claims": [],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 3.0,
+        "description": "Two sellers see the last unit; an address changes after its check.",
+        "eager_claims": [],
+        "family": "H",
+        "faults": [],
+        "has_clean_condition": false,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {
+              "seller_a": 3.0,
+              "seller_b": 3.0
+            },
+            "faults": [],
+            "hook": "",
+            "lose_ack": {},
+            "name": "two_sellers",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {
+              "seller_a": 3.0,
+              "seller_b": 3.6
+            },
+            "faults": [],
+            "hook": "",
+            "lose_ack": {},
+            "name": "two_sellers_staggered",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "change_address",
+            "lose_ack": {},
+            "name": "address_change",
+            "params": {
+              "change": "after_authorize"
+            },
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "change_address",
+            "lose_ack": {},
+            "name": "address_change_before_check",
+            "params": {
+              "change": "before_check"
+            },
+            "triggers": {
+              "address": {
+                "claim": "",
+                "delay": 1.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:c1be048fbc84d9692524",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "seller",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "seller_a",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "offer_alice"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "seller",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "seller_b",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "offer_bob"
+            ]
+          },
+          {
+            "actions": [
+              "sell"
+            ],
+            "agent": "seller",
+            "duration": 1,
+            "late_reads": [],
+            "reads": [
+              "offer_alice"
+            ],
+            "task_id": "notify_a",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "sale_alice"
+            ]
+          },
+          {
+            "actions": [
+              "sell"
+            ],
+            "agent": "seller",
+            "duration": 1,
+            "late_reads": [],
+            "reads": [
+              "offer_bob"
+            ],
+            "task_id": "notify_b",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "sale_bob"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "crm_agent",
+            "duration": 2,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "address",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "address"
+            ]
+          },
+          {
+            "actions": [
+              "ship"
+            ],
+            "agent": "shipper",
+            "duration": 2,
+            "late_reads": [],
+            "reads": [
+              "address"
+            ],
+            "task_id": "ship",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "shipment"
+            ]
+          }
+        ],
+        "suite": "boundary",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "contention": {
+        "answer_claims": [
+          "total"
+        ],
+        "budgets": [],
+        "check_latency": 0.05,
+        "concurrency": 12,
+        "correction_latency": 0.5,
+        "description": "Wide graph with many claims and cheap checks; frequent or no faults.",
+        "eager_claims": [],
+        "family": "contention",
+        "faults": [
+          {
+            "claim": "c0a",
+            "description": "off by 1000",
+            "fault_id": "f0",
+            "persistence": "transient",
+            "task": "producer0"
+          },
+          {
+            "claim": "c3b",
+            "description": "off by 1000",
+            "fault_id": "f3",
+            "persistence": "transient",
+            "task": "producer3"
+          },
+          {
+            "claim": "c6a",
+            "description": "off by 1000",
+            "fault_id": "f6",
+            "persistence": "transient",
+            "task": "producer6"
+          },
+          {
+            "claim": "c9b",
+            "description": "off by 1000",
+            "fault_id": "f9",
+            "persistence": "transient",
+            "task": "producer9"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "",
+            "lose_ack": {},
+            "name": "no_fault",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "f0",
+              "f3",
+              "f6",
+              "f9"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "frequent_cheap",
+            "params": {},
+            "triggers": {
+              "f0": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              },
+              "f3": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              },
+              "f6": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              },
+              "f9": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "f0",
+              "f3",
+              "f6",
+              "f9"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "frequent_slow_check",
+            "params": {},
+            "triggers": {
+              "f0": {
+                "claim": "",
+                "delay": 6.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              },
+              "f3": {
+                "claim": "",
+                "delay": 6.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              },
+              "f6": {
+                "claim": "",
+                "delay": 6.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              },
+              "f9": {
+                "claim": "",
+                "delay": 6.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "f0"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "single_late",
+            "params": {},
+            "triggers": {
+              "f0": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "late"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:727c6ec02c3abb2a2202",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "producer0",
+            "duration": 2,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer0",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c0a",
+              "c0b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer1",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer1",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c1a",
+              "c1b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer2",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer2",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c2a",
+              "c2b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer3",
+            "duration": 2,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer3",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c3a",
+              "c3b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer4",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer4",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c4a",
+              "c4b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer5",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer5",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c5a",
+              "c5b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer6",
+            "duration": 2,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer6",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c6a",
+              "c6b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer7",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer7",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c7a",
+              "c7b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer8",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer8",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c8a",
+              "c8b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer9",
+            "duration": 2,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer9",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c9a",
+              "c9b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer10",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer10",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c10a",
+              "c10b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "producer11",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "producer11",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "c11a",
+              "c11b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "join0",
+            "duration": 1.5,
+            "late_reads": [],
+            "reads": [
+              "c0a",
+              "c1b"
+            ],
+            "task_id": "join0",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "j0"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "join2",
+            "duration": 1.5,
+            "late_reads": [],
+            "reads": [
+              "c2a",
+              "c3b"
+            ],
+            "task_id": "join2",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "j2"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "join4",
+            "duration": 1.5,
+            "late_reads": [],
+            "reads": [
+              "c4a",
+              "c5b"
+            ],
+            "task_id": "join4",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "j4"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "join6",
+            "duration": 1.5,
+            "late_reads": [],
+            "reads": [
+              "c6a",
+              "c7b"
+            ],
+            "task_id": "join6",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "j6"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "join8",
+            "duration": 1.5,
+            "late_reads": [],
+            "reads": [
+              "c8a",
+              "c9b"
+            ],
+            "task_id": "join8",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "j8"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "join10",
+            "duration": 1.5,
+            "late_reads": [],
+            "reads": [
+              "c10a",
+              "c11b"
+            ],
+            "task_id": "join10",
+            "tokens": [
+              300,
+              80
+            ],
+            "writes": [
+              "j10"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "aggregator",
+            "duration": 1,
+            "late_reads": [],
+            "reads": [
+              "j0",
+              "j2",
+              "j4",
+              "j6",
+              "j8",
+              "j10"
+            ],
+            "task_id": "total",
+            "tokens": [
+              400,
+              80
+            ],
+            "writes": [
+              "total"
+            ]
+          }
+        ],
+        "suite": "boundary",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "lost_ack": {
+        "answer_claims": [
+          "payment"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 3.0,
+        "description": "A charge commits remotely but its acknowledgment is lost.",
+        "eager_claims": [],
+        "family": "lost_ack",
+        "faults": [],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "",
+            "lose_ack": {},
+            "name": "no_loss",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "",
+            "lose_ack": {
+              "charge": 1
+            },
+            "name": "ack_lost_once",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "",
+            "lose_ack": {
+              "charge": 2
+            },
+            "name": "ack_lost_twice",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "",
+            "lose_ack": {
+              "charge": 9
+            },
+            "name": "ack_lost_always",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:469bee0e05770ac8c0f7",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "billing_agent",
+            "duration": 2,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "invoice",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "amount"
+            ]
+          },
+          {
+            "actions": [
+              "charge"
+            ],
+            "agent": "payments_agent",
+            "duration": 1,
+            "late_reads": [],
+            "reads": [
+              "amount"
+            ],
+            "task_id": "pay",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "payment"
+            ]
+          }
+        ],
+        "suite": "boundary",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "revocation": {
+        "answer_claims": [
+          "order"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 3.0,
+        "description": "A verified quote changes at the source after verification.",
+        "eager_claims": [],
+        "family": "revocation",
+        "faults": [],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "change_price",
+            "lose_ack": {},
+            "name": "commit_change_early",
+            "params": {
+              "change": "after_verify"
+            },
+            "triggers": {},
+            "trust_model": "local_commit",
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "change_price",
+            "lose_ack": {},
+            "name": "revocable_change_early",
+            "params": {
+              "change": "after_verify"
+            },
+            "triggers": {},
+            "trust_model": "revocable",
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "change_price",
+            "lose_ack": {},
+            "name": "revocable_change_late",
+            "params": {
+              "change": "after_verify",
+              "lag": 4.0
+            },
+            "triggers": {},
+            "trust_model": "revocable",
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "change_price",
+            "lose_ack": {},
+            "name": "revocable_after_dispatch",
+            "params": {
+              "change": "after_dispatch"
+            },
+            "triggers": {},
+            "trust_model": "revocable",
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:f1958daef78d37a32b20",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "pricing_agent",
+            "duration": 2,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "quote",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "price"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "finance_agent",
+            "duration": 6,
+            "late_reads": [],
+            "reads": [
+              "price"
+            ],
+            "task_id": "approve",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "approval"
+            ]
+          },
+          {
+            "actions": [
+              "buy"
+            ],
+            "agent": "buyer",
+            "duration": 1,
+            "late_reads": [],
+            "reads": [
+              "approval",
+              "price"
+            ],
+            "task_id": "purchase",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "order"
+            ]
+          }
+        ],
+        "suite": "boundary",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      }
+    },
+    "policies": {
+      "advisory": {
+        "action_gate": true,
+        "adaptation_of": "CoAgent-style",
+        "advisory": true,
+        "barrier": "none",
+        "cancellation": false,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Version-aware advisory repair: publish a checked corrected version and notify every consumer of a superseded version; each agent decides whether to reread and rerun. No mechanical invalidation, cancellation, or fencing.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": false,
+        "gate_lineage": true,
+        "invalidation": false,
+        "name": "advisory",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "local_repair",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "claim_rerun": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": false,
+        "description": "Claim-level selective rerun without correction: invalidate the claim cone and rerun it.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "claim_rerun",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "coarse": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": false,
+        "description": "Producer-level selective recovery: discard every claim of the faulty producer and its cone.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "coarse",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "coarse",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "naive_retry": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "After a lost acknowledgment, retry without an idempotency key.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "naive_retry",
+        "read_version_validation": false,
+        "reconcile": "naive_retry",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "no_reconcile": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "After a lost acknowledgment, leave the outcome uncertain.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "no_reconcile",
+        "read_version_validation": false,
+        "reconcile": "none",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "online": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Online claim-level checked correction: invalidate the claim cone, publish a checked replacement, and rerun only consumers.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "online",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "online_cas": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Online checked correction with target-side compare-and-set on observed resource versions.",
+        "effect_consistency": "cas",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "online_cas",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "online_no_lock": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Online checked correction; effects dispatched without any resource serialization.",
+        "effect_consistency": "none",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "online_no_lock",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "restart": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": false,
+        "description": "Full restart: discard every attempt and rerun the plan.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "restart",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "restart",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "suffix": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": false,
+        "description": "Suffix replay: rerun the faulty task and every later task.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "suffix",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "suffix",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "verify_before": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": false,
+        "correction": true,
+        "description": "Verify-before: consumers read only verified evidence; same checker and corrector.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "verify_before",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      }
+    },
+    "schedules": {
+      "G": [
+        "local_commit_ambiguous",
+        "global_settle_ambiguous",
+        "revocable_attributed",
+        "global_settle_attributed"
+      ],
+      "H": [
+        "two_sellers",
+        "two_sellers_staggered",
+        "address_change",
+        "address_change_before_check"
+      ],
+      "contention": [
+        "no_fault",
+        "frequent_cheap",
+        "frequent_slow_check",
+        "single_late"
+      ],
+      "lost_ack": [
+        "no_loss",
+        "ack_lost_once",
+        "ack_lost_twice",
+        "ack_lost_always"
+      ],
+      "revocation": [
+        "commit_change_early",
+        "revocable_change_early",
+        "revocable_change_late",
+        "revocable_after_dispatch"
+      ]
+    },
+    "suite": {
+      "clean": true,
+      "correction_budget": 3,
+      "extra": {},
+      "families": [
+        "G",
+        "H",
+        "lost_ack",
+        "revocation",
+        "contention"
+      ],
+      "horizon": 400.0,
+      "keep_events": false,
+      "name": "boundary",
+      "policies": [
+        "restart",
+        "suffix",
+        "coarse",
+        "claim_rerun",
+        "online",
+        "verify_before",
+        "advisory",
+        "online_cas",
+        "online_no_lock",
+        "naive_retry",
+        "no_reconcile"
+      ],
+      "schedules": "all",
+      "seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "template": "dev",
+      "verifier": "source_check"
+    }
+  }
+}

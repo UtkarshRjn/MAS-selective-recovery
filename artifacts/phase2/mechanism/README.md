@@ -1,0 +1,52 @@
+# Phase 2 mechanism-suite results
+
+These are the rows behind the mechanism-suite numbers in the final report: the policy comparison, the action gate × claim invalidation ablation, the baselines without a pre-effect gate, the boundary suite, and the ParaRecover two-fault motifs. The suites use deterministic agents, so they make no model calls and cost nothing to rerun. Time and tokens are simulated by those agents. Do not compare them with the hosted-model or Qwen numbers.
+
+```bash
+uv run python analysis/phase2_tables.py            # rebuilds every table from these rows
+uv run python analysis/phase2_tables.py --check    # also fails if a number quoted in the report changed
+```
+
+## What is here
+
+Each directory holds one suite and template. It contains the run's `manifest.json` (code identity, configuration hash, and the frozen cases) and its append-only `rows.jsonl`, gzipped.
+
+| Directory | Suite | Fault runs | Policies |
+|---|---|---:|---|
+| `mechanism-dev-source_check/` | Families A–F, dev templates | 1,680 | core: restart, suffix, coarse, claim_rerun, verify_before, online, advisory |
+| `mechanism-test-source_check/` | Families A–F, held-out templates | 1,680 | same |
+| `ablation-dev-source_check/` | Families A–F, dev templates | 3,840 | the gate × invalidation 2×2, cancellation, fencing, versioning, and boundary controls |
+| `ablation-test-source_check/` | Families A–F, held-out templates | 3,840 | same |
+| `extended-dev-source_check/` | Families A–F, dev templates | 1,440 | online and the "-style" adaptations, including post-hoc repair |
+| `extended-test-source_check/` | Families A–F, held-out templates | 1,440 | same |
+| `boundary-dev-source_check/` | G, H, lost acknowledgment, revocation, contention | 2,200 | core plus online_cas, online_no_lock, naive_retry, no_reconcile |
+| `pararecover-dev-source_check/` | Twelve ParaRecover Level-2 two-fault motifs | 1,260 | core |
+| **Total** | | **17,380** | |
+
+Each family runs under four detection-timing schedules and ten seeds, with a clean twin for every fault run. Clean twins are in the rows but not in the counts above. [The evaluation guide](../../../evals/monitor-evaluation.md) describes the families, policies, and outcome classes.
+
+## How they were produced
+
+Code revision `6eb816f` (branch `eval-extension`, PR #28), with a clean working tree. Python 3.14 on macOS arm64.
+
+```bash
+for suite in mechanism ablation extended; do
+  uv run agentrec mechanism run --suite $suite --seeds 10 --out runs/
+  uv run agentrec mechanism run --suite $suite --seeds 10 --template test --out runs/
+done
+uv run agentrec mechanism run --suite boundary    --seeds 10 --out runs/
+uv run agentrec mechanism run --suite pararecover --seeds 10 --out runs/
+```
+
+No row has an infrastructure error. A row marked `stalled: true` is an outcome, not a harness failure: the policy stopped making progress, and the run is scored as incomplete. Examples are the gate-on, invalidation-off runs whose held effects never get repaired support. Among the core policies only one `advisory` run stalls, and no clean run of a core policy does. The runs are deterministic. Rerunning the mechanism dev suite at this revision reproduced all 2,100 rows. Only the wall-clock fields `wall_s` and `lock` differed.
+
+To use the `agentrec mechanism summary` or `compare` commands on a directory, unzip its rows first: `gunzip -k rows.jsonl.gz`.
+
+## What the rows show
+
+- **Every gated policy is safe; they differ in cost.** Six of the seven core policies complete 240/240 fault runs safely on both templates. `advisory`, which publishes corrections without invalidating, completes 239/240 on dev and 240/240 on held-out. No core policy emits a forbidden effect. Online and claim_rerun keep all independent work. Restart keeps none and wastes about twice the model time.
+- **The gate gives safety; invalidation gives completion.** With the gate off, 60 of 240 runs emit a forbidden effect even with invalidation on. With invalidation off, the gate blocks every forbidden effect, but 96 runs never finish. Only both together complete 240/240. Exact McNemar tests against online give p < 1e-17 for each ablation. The held-out templates match.
+- **Without a pre-effect gate, faults escape.** Post-hoc repair completes 40/240 safely, with a forbidden effect in the other 200. The STORM-style adaptation completes 126/240.
+- **Limits.** In the boundary suite, every core policy completes only 70–74% safely, because the monitor's lock does not protect external state. Compare-and-set at the target raises online to 85%.
+
+"-style" policies are our adaptations of published mechanisms. Their failures here are failures of the adaptation, not of the published system. The ParaRecover motifs execute plans under the monitor, so they are not a ParaRecover score.
