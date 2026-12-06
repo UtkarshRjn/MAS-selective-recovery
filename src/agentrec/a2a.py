@@ -172,24 +172,7 @@ def cmd_summary(args: Any) -> None:
     summarize(load(Path(args.data)))
 
 
-def _build_env(root: Path) -> dict[str, str]:
-    """Absolutize PYTHONPATH entries and prepend A2ASecBench root + repo src/."""
-    env = os.environ.copy()
-    src_dir = Path(__file__).resolve().parents[1]
-    raw_entries = [str(root.resolve()), str(src_dir)]
-    existing = env.get("PYTHONPATH", "")
-    if existing:
-        for entry in existing.split(os.pathsep):
-            if entry:
-                raw_entries.append(str(Path(entry).resolve()))
-    seen: set[str] = set()
-    entries: list[str] = []
-    for entry in raw_entries:
-        if entry not in seen:
-            seen.add(entry)
-            entries.append(entry)
-    env["PYTHONPATH"] = os.pathsep.join(entries)
-    return env
+from .undobench import _build_env
 
 
 def _load_yaml_or_json(path: Path) -> dict[str, Any]:

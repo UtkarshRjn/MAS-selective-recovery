@@ -256,6 +256,7 @@ class MonitorRuntime:
                 if self.unresolved is None:
                     self.unresolved = f"monitor error: {exc}"
                     self.settled = True
+        finally:
             await self._notify(["progress"])
 
     def _spawn(self, followup: Callable[[], Awaitable[None]]) -> None:

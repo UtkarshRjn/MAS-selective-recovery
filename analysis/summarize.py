@@ -35,6 +35,17 @@ def _fmt_pct(values: list[float | bool]) -> str:
     return f"{m:.0%} [{lo:.0%}–{hi:.0%}]"
 
 
+def _fmt_pct_mean(values: list[float]) -> str:
+    """Mean ± 95% CI (clamped to [0%, 100%]) for continuous fractions like valid_work_preservation."""
+    if not values:
+        return "-"
+    m = mean(values)
+    if len(values) < 2:
+        return f"{m:.0%}"
+    ci95 = min(1.96 * stdev(values) / math.sqrt(len(values)), 1.0)
+    return f"{m:.0%}±{ci95:.0%}"
+
+
 def _fmt_ratio(values: list[float]) -> str:
     if not values:
         return "-"
@@ -152,7 +163,7 @@ def main(path: str) -> None:
                 for r in rs
                 if r.get("valid_work_preservation") is not None
             ]
-            valid_work = _fmt_pct(valid_vals)
+            valid_work = _fmt_pct_mean(valid_vals)
             recovery_harms = [
                 r["recovery_irreversible_harm"]
                 for r in rs if r.get("recovery_irreversible_harm") is not None

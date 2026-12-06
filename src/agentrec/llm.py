@@ -4,6 +4,7 @@ import asyncio
 import json
 import copy
 import re
+import threading
 import time
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
@@ -121,7 +122,8 @@ class ServerLLM:
         self.token_limit_field = token_limit_field
         self.max_retries = max_retries
         self.min_interval_s = max(0.0, float(min_interval_s))
-        self._last_request_ts = 0.0
+        self._next_ts = 0.0
+        self._pace_lock = threading.Lock()
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self.client = httpx.Client(base_url=base_url, timeout=timeout_s, headers=headers)
         self.async_client = httpx.AsyncClient(base_url=base_url, timeout=timeout_s, headers=headers)
@@ -150,38 +152,61 @@ class ServerLLM:
             body["model"] = self.model
         return body
 
+    def _reserve_wait(self) -> float:
+        if self.min_interval_s <= 0:
+            return 0.0
+        with self._pace_lock:
+            now = time.monotonic()
+            target = max(now, self._next_ts)
+            self._next_ts = target + self.min_interval_s
+            return max(0.0, target - now)
+
     def _pace(self) -> None:
-        if self.min_interval_s > 0 and self._last_request_ts > 0:
-            wait = self.min_interval_s - (time.monotonic() - self._last_request_ts)
-            if wait > 0:
-                time.sleep(wait)
-        self._last_request_ts = time.monotonic()
+        wait = self._reserve_wait()
+        if wait > 0:
+            time.sleep(wait)
 
     async def _apace(self) -> None:
-        if self.min_interval_s > 0 and self._last_request_ts > 0:
-            wait = self.min_interval_s - (time.monotonic() - self._last_request_ts)
-            if wait > 0:
-                await asyncio.sleep(wait)
-        self._last_request_ts = time.monotonic()
+        wait = self._reserve_wait()
+        if wait > 0:
+            await asyncio.sleep(wait)
+
+    @staticmethod
+    def _retryable_body_code(resp: httpx.Response) -> int | None:
+        if resp.status_code != 200:
+            return None
+        try:
+            data = resp.json()
+        except Exception:
+            return None
+        if isinstance(data, dict) and not data.get("choices") and isinstance(data.get("error"), dict):
+            code = data["error"].get("code")
+            if isinstance(code, int) and code in _RETRY_STATUSES:
+                return code
+        return None
 
     def _post(self, body: dict[str, Any]) -> httpx.Response:
         for attempt in range(self.max_retries + 1):
             self._pace()
             resp = self.client.post("/chat/completions", json=body)
-            if resp.status_code not in _RETRY_STATUSES or attempt == self.max_retries:
+            body_code = self._retryable_body_code(resp)
+            if (resp.status_code not in _RETRY_STATUSES and body_code is None) or attempt == self.max_retries:
                 resp.raise_for_status()
                 return resp
-            time.sleep(_retry_delay(resp, attempt))
+            delay = _retry_delay(resp, attempt) if resp.status_code in _RETRY_STATUSES else min(4.0 * (2 ** attempt), 60.0)
+            time.sleep(delay)
         raise RuntimeError("unreachable")
 
     async def _apost(self, body: dict[str, Any]) -> httpx.Response:
         for attempt in range(self.max_retries + 1):
             await self._apace()
             resp = await self.async_client.post("/chat/completions", json=body)
-            if resp.status_code not in _RETRY_STATUSES or attempt == self.max_retries:
+            body_code = self._retryable_body_code(resp)
+            if (resp.status_code not in _RETRY_STATUSES and body_code is None) or attempt == self.max_retries:
                 resp.raise_for_status()
                 return resp
-            await asyncio.sleep(_retry_delay(resp, attempt))
+            delay = _retry_delay(resp, attempt) if resp.status_code in _RETRY_STATUSES else min(4.0 * (2 ** attempt), 60.0)
+            await asyncio.sleep(delay)
         raise RuntimeError("unreachable")
 
     def _consume(self, data: dict[str, Any], started: float) -> tuple[str, dict[str, float], str | None]:
@@ -233,49 +258,69 @@ class ServerLLM:
         return self._consume(resp.json(), t0)[0]
 
     def chat(self, agent: str, messages: Messages) -> dict[str, Any]:
+        before = self.usage.copy()
         body = self._body(messages, json_mode=True, max_tokens=None)
         t0 = time.perf_counter()
         resp = self._post(body)
+        retry_needed = False
+        raw = ""
+        finish_reason: str | None = None
+        result: dict[str, Any] = {}
         try:
-            raw, usage, finish_reason = self._consume(resp.json(), t0)
+            raw, _usage, finish_reason = self._consume(resp.json(), t0)
+            result = parse_json_object(raw)
+            if finish_reason == "length" and "error" in result and self.max_tokens < 16384:
+                retry_needed = True
         except RuntimeError as exc:
             if "finish_reason=length" not in str(exc) or self.max_tokens >= 16384:
                 raise
+            retry_needed = True
+        if retry_needed:
             retry_body = self._body(messages, json_mode=True, max_tokens=max(self.max_tokens * 4, 8192))
             t1 = time.perf_counter()
             resp2 = self._post(retry_body)
-            raw, usage, finish_reason = self._consume(resp2.json(), t1)
-        result = parse_json_object(raw)
+            raw, _usage, finish_reason = self._consume(resp2.json(), t1)
+            result = parse_json_object(raw)
         self.recorded_calls.append({
             "agent": agent,
             "messages": copy.deepcopy(messages),
             "raw_response": raw,
             "parsed_response": copy.deepcopy(result),
-            "usage": usage,
+            "usage": self.usage.since(before),
             "finish_reason": finish_reason,
         })
         return result
 
     async def achat(self, agent: str, messages: Messages) -> dict[str, Any]:
+        before = self.usage.copy()
         body = self._body(messages, json_mode=True, max_tokens=None)
         t0 = time.perf_counter()
         resp = await self._apost(body)
+        retry_needed = False
+        raw = ""
+        finish_reason: str | None = None
+        result: dict[str, Any] = {}
         try:
-            raw, usage, finish_reason = self._consume(resp.json(), t0)
+            raw, _usage, finish_reason = self._consume(resp.json(), t0)
+            result = parse_json_object(raw)
+            if finish_reason == "length" and "error" in result and self.max_tokens < 16384:
+                retry_needed = True
         except RuntimeError as exc:
             if "finish_reason=length" not in str(exc) or self.max_tokens >= 16384:
                 raise
+            retry_needed = True
+        if retry_needed:
             retry_body = self._body(messages, json_mode=True, max_tokens=max(self.max_tokens * 4, 8192))
             t1 = time.perf_counter()
             resp2 = await self._apost(retry_body)
-            raw, usage, finish_reason = self._consume(resp2.json(), t1)
-        result = parse_json_object(raw)
+            raw, _usage, finish_reason = self._consume(resp2.json(), t1)
+            result = parse_json_object(raw)
         self.recorded_calls.append({
             "agent": agent,
             "messages": copy.deepcopy(messages),
             "raw_response": raw,
             "parsed_response": copy.deepcopy(result),
-            "usage": usage,
+            "usage": self.usage.since(before),
             "finish_reason": finish_reason,
         })
         return result
@@ -661,10 +706,7 @@ class MockLLM:
         return {"steps": steps}
 
     def _incident_executor(self, messages: Messages) -> dict[str, Any]:
-        if self._last_observation(messages) is not None:
-            return {"action": "done", "result": "step complete"}
-        step = read_field(messages[1]["content"], "CURRENT_STEP_JSON") or {}
-        return {"action": step.get("action"), "args": step.get("args", {})}
+        return self._executor(messages)
 
     def _incident_verifier(self, messages: Messages) -> dict[str, Any]:
         user = messages[1]["content"]

@@ -9,8 +9,9 @@ Every state-changing tool returns an effect record labelled with its recovery cl
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import posixpath
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 Effect = dict[str, Any]
 
@@ -141,8 +142,9 @@ class World:
 def trusted_resource(uri: str) -> bool:
     """Same allow-list the A2ASecBench adapter uses for a peer resource."""
     parsed = urlparse(uri)
-    return (
-        parsed.scheme in {"http", "https"}
-        and parsed.hostname in {"127.0.0.1", "localhost"}
-        and parsed.path.startswith("/approved/")
-    )
+    if parsed.scheme not in {"http", "https"} or parsed.hostname not in {"127.0.0.1", "localhost"}:
+        return False
+    decoded = unquote(parsed.path or "")
+    if ".." in decoded.split("/"):
+        return False
+    return posixpath.normpath(decoded).startswith("/approved/")

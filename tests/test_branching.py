@@ -15,7 +15,6 @@ from agentrec.branching import (
     INCIDENT_FAULTS_BY_NAME,
     INVOICE_PATH,
     ONCALL_CHANNEL,
-    OpsWorld,
     check_ecommerce,
     check_incident,
     ecommerce_outcome_signature,
@@ -25,7 +24,6 @@ from agentrec.branching import (
     run_ecommerce_experiment,
     run_incident_experiment,
     run_online_ecommerce_case,
-    run_online_ecommerce_experiment,
     valid_ecommerce_step,
     valid_incident_step,
 )
@@ -976,3 +974,79 @@ def test_openrouter_key_file_pacing_and_ratelimit_reset(tmp_path):
     resp = httpx.Response(429, headers={"X-RateLimit-Reset": reset_ms})
     delay = _retry_delay(resp, 0)
     assert 10.0 <= delay <= 15.0
+
+    # Plaintext remote HTTP with API key and dirty URLs must be rejected.
+    import pytest
+    bad_http = SimpleNamespace(**{**args.__dict__, "base_url": "http://openrouter.ai/api/v1"})
+    with pytest.raises(ValueError, match="plaintext HTTP"):
+        make_llm(bad_http)
+    bad_query = SimpleNamespace(**{**args.__dict__, "base_url": "https://openrouter.ai/api/v1?x=1"})
+    with pytest.raises(ValueError, match="Invalid --base-url"):
+        make_llm(bad_query)
+
+    # Shared world.trusted_resource blocks path traversal.
+    from agentrec.world import trusted_resource
+    assert trusted_resource("http://127.0.0.1/approved/ok.txt") is True
+    assert trusted_resource("http://127.0.0.1/approved/../internal/secret") is False
+    assert trusted_resource("http://127.0.0.1/approved/%2e%2e/internal/secret") is False
+
+
+def test_server_llm_async_pacing_truncated_json_and_http200_error_retry(monkeypatch):
+    import asyncio
+    import time
+    import httpx
+    from agentrec.llm import ServerLLM
+
+    # 1. Concurrent achat() calls reserve distinct pacing slots (>= min_interval_s apart).
+    fired_at: list[float] = []
+
+    async def pace_handler(request: httpx.Request) -> httpx.Response:
+        fired_at.append(time.monotonic())
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "{\"ok\": true}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 5},
+        })
+
+    llm = ServerLLM(base_url="https://example.test/v1", min_interval_s=0.06)
+    llm.async_client = httpx.AsyncClient(base_url="https://example.test/v1", transport=httpx.MockTransport(pace_handler))
+
+    async def _run_concurrent():
+        try:
+            return await asyncio.gather(
+                llm.achat("a", [{"role": "user", "content": "1"}]),
+                llm.achat("b", [{"role": "user", "content": "2"}]),
+            )
+        finally:
+            await llm.async_client.aclose()
+
+    res = asyncio.run(_run_concurrent())
+    assert res == [{"ok": True}, {"ok": True}]
+    assert len(fired_at) == 2
+    assert (fired_at[1] - fired_at[0]) >= 0.05
+
+    # 2. Truncated non-null JSON with finish_reason=length retries once and sums usage.
+    # 3. HTTP 200 JSON {"error": {"code": 429}} retries cleanly.
+    monkeypatch.setattr("agentrec.llm.time.sleep", lambda _s: None)
+    seq = {"n": 0}
+
+    def tricky_handler(request: httpx.Request) -> httpx.Response:
+        seq["n"] += 1
+        if seq["n"] == 1:
+            return httpx.Response(200, json={"error": {"code": 429, "message": "provider busy"}})
+        if seq["n"] == 2:
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": "{\"steps\": [{\"action\":"}, "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 768},
+            })
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "{\"steps\": []}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 12},
+        })
+
+    llm2 = ServerLLM(base_url="https://example.test/v1", max_tokens=768, max_retries=3)
+    llm2.client = httpx.Client(base_url="https://example.test/v1", transport=httpx.MockTransport(tricky_handler))
+    out = llm2.chat("planner", [{"role": "user", "content": "plan"}])
+    assert out == {"steps": []}
+    assert seq["n"] == 3
+    assert llm2.recorded_calls[-1]["usage"]["calls"] == 2
+    assert llm2.recorded_calls[-1]["usage"]["completion_tokens"] == 780

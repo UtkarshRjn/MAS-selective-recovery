@@ -77,8 +77,15 @@ def make_llm(args: argparse.Namespace, *, seed_override: int | None = None) -> L
 
     base_url = args.base_url
     parsed = urlsplit(base_url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError(f"Invalid --base-url {base_url!r}: expected http(s) URL with hostname.")
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(f"Invalid --base-url {base_url!r}: expected clean http(s) URL with hostname.")
     is_openrouter = parsed.scheme == "https" and parsed.hostname.lower() == "openrouter.ai"
     key_file = getattr(args, "api_key_file", None)
     key_env = getattr(args, "api_key_env", None)
@@ -89,13 +96,15 @@ def make_llm(args: argparse.Namespace, *, seed_override: int | None = None) -> L
         raise ValueError("OpenRouter requires --model (for example, a free model ID).")
     api_key: str | None = None
     if key_file:
-        api_key = Path(key_file).read_text(encoding="utf-8").strip() or None
+        api_key = Path(key_file).expanduser().read_text(encoding="utf-8").strip() or None
         if api_key is None:
             raise ValueError(f"API key file {key_file!r} is empty.")
     elif key_env:
         api_key = os.environ.get(key_env, "").strip() or None
         if api_key is None:
             raise ValueError(f"Environment variable {key_env} is not set.")
+    if api_key and parsed.scheme != "https" and parsed.hostname.lower() not in {"localhost", "127.0.0.1", "::1"}:
+        raise ValueError("Refusing to send API key over plaintext HTTP to a non-local host; use https://.")
     no_seed = getattr(args, "no_seed", False) or is_openrouter
     min_interval = getattr(args, "min_interval", None)
     if min_interval is None:
@@ -332,7 +341,6 @@ def cmd_online_monitor(args: argparse.Namespace) -> None:
 
 
 def cmd_online_qwen(args: argparse.Namespace) -> None:
-    from .llm import MockLLM, ServerLLM
     from .qwen_runs import FAULTS, GRAPH_SLICE, evaluate_qwen, format_qwen
 
     seeds = tuple(int(part) for part in args.seeds.split(",") if part)
@@ -399,34 +407,40 @@ def cmd_branching(args: argparse.Namespace) -> None:
     run_offline_mode = args.mode in {"offline", "both"} and (offline_methods is None or bool(offline_methods))
     run_online_mode = args.mode in {"online", "both"} and (online_policies is None or bool(online_policies))
 
-    for domain in domains:
-        catalog, by_name, online_catalog, run_offline, run_online = domain_cfg[domain]
-        if faults is None:
-            domain_faults = None
-        else:
-            valid_names = set(by_name) | {spec.type for spec in catalog}
-            domain_faults = [f for f in faults if f in valid_names]
-            if not domain_faults:
-                continue
-
-        if run_offline_mode:
-            rows = run_offline(
-                seeds,
-                lambda: make_llm(args),
-                faults=domain_faults,
-                methods=offline_methods,
-                out_dir=out_dir,
-            )
-            print(f"offline {domain} rows: {len(rows)}")
-        if run_online_mode:
-            online_faults = None
-            if domain_faults is not None:
-                online_faults = [f.split("@", 1)[0] for f in domain_faults if f.split("@", 1)[0] in online_catalog]
-                if not online_faults:
-                    print(f"online {domain} mode skipped: no selected faults apply to online mode")
+    shared_llm = make_llm(args) if run_offline_mode else None
+    try:
+        for domain in domains:
+            catalog, by_name, online_catalog, run_offline, run_online = domain_cfg[domain]
+            if faults is None:
+                domain_faults = None
+            else:
+                valid_names = set(by_name) | {spec.type for spec in catalog}
+                domain_faults = [f for f in faults if f in valid_names]
+                if not domain_faults:
                     continue
-            rows = run_online(seeds, faults=online_faults, policies=online_policies, out_dir=out_dir)
-            print(f"online {domain} rows: {len(rows)}")
+
+            if run_offline_mode:
+                assert shared_llm is not None
+                rows = run_offline(
+                    seeds,
+                    lambda: shared_llm,
+                    faults=domain_faults,
+                    methods=offline_methods,
+                    out_dir=out_dir,
+                )
+                print(f"offline {domain} rows: {len(rows)}")
+            if run_online_mode:
+                online_faults = None
+                if domain_faults is not None:
+                    online_faults = [f.split("@", 1)[0] for f in domain_faults if f.split("@", 1)[0] in online_catalog]
+                    if not online_faults:
+                        print(f"online {domain} mode skipped: no selected faults apply to online mode")
+                        continue
+                rows = run_online(seeds, faults=online_faults, policies=online_policies, out_dir=out_dir)
+                print(f"online {domain} rows: {len(rows)}")
+    finally:
+        if isinstance(shared_llm, ServerLLM):
+            shared_llm.client.close()
     print(f"done -> {out_dir}")
 
 

@@ -29,22 +29,14 @@ def _root(args: Any) -> Path:
 
 
 def _build_env(root: Path) -> dict[str, str]:
-    """Absolutize PYTHONPATH entries and prepend UndoBench root + repo src/."""
+    """Absolutize PYTHONPATH entries and prepend upstream root + repo src/."""
     env = os.environ.copy()
     src_dir = Path(__file__).resolve().parents[1]
     raw_entries = [str(root.resolve()), str(src_dir)]
     existing = env.get("PYTHONPATH", "")
     if existing:
-        for entry in existing.split(os.pathsep):
-            if entry:
-                raw_entries.append(str(Path(entry).resolve()))
-    seen: set[str] = set()
-    entries: list[str] = []
-    for entry in raw_entries:
-        if entry not in seen:
-            seen.add(entry)
-            entries.append(entry)
-    env["PYTHONPATH"] = os.pathsep.join(entries)
+        raw_entries.extend(str(Path(entry).resolve()) for entry in existing.split(os.pathsep) if entry)
+    env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(raw_entries))
     return env
 
 

@@ -791,5 +791,7 @@ def test_agentrec_saga_sqlite_deduct_credit_and_no_double_credit_on_lost_ack():
     w_deduct2(account_id="acct_2", amount=25.0)
     with pytest.raises(RuntimeError, match="downstream boom"):
         w_fail2()
+    # A subsequent on_failure_detected() hook must NOT re-execute the already-attempted compensation.
+    saga2.on_failure_detected(task, RuntimeError("abort"))
     assert comp_calls["n"] == 1
     assert _balance(sb2, "acct_2") == 100.0

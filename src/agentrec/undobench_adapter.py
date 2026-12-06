@@ -544,7 +544,7 @@ class AgentRecSagaMethod(RecoveryMethod):
                     return ProbeStatus.ABSENT, None
 
                 if tool_name == "upload_part":
-                    uid, pnum, data = bound.get("upload_id"), bound.get("part_number"), bound.get("data")
+                    uid, pnum = bound.get("upload_id"), bound.get("part_number")
                     part = (sandbox.active_multipart_uploads.get(uid) or {}).get("parts", {}).get(pnum)
                     if part is not None and part != pre.get("part"):
                         return ProbeStatus.PRESENT, {
@@ -822,7 +822,6 @@ class AgentRecSagaMethod(RecoveryMethod):
         allowed = set(allowed_raw) if allowed_raw is not None else None
 
         executed_now: list[str] = []
-        failed_entries: list[dict[str, Any]] = []
         self._compensating = True
         try:
             while self._executed_steps:
@@ -841,8 +840,8 @@ class AgentRecSagaMethod(RecoveryMethod):
                     comp_res = wrapped_comp(**comp_kwargs)
                 except Exception as exc:
                     comp_err = exc
+                entry["compensated"] = True
                 if comp_err is None:
-                    entry["compensated"] = True
                     self.compensations_executed.append(comp_tool)
                     executed_now.append(comp_tool)
                     comp_step = self.prov.add_step(
@@ -852,7 +851,6 @@ class AgentRecSagaMethod(RecoveryMethod):
                         f"{comp_tool}/compensation", comp_res, producer=comp_step, compensation=True
                     )
                 else:
-                    failed_entries.append(entry)
                     comp_step = self.prov.add_step(
                         f"compensate:{entry['tool_name']}", "undobench", compensation_tool=comp_tool
                     )
@@ -864,8 +862,6 @@ class AgentRecSagaMethod(RecoveryMethod):
                         compensation=True,
                     )
         finally:
-            if failed_entries:
-                self._executed_steps.extend(reversed(failed_entries))
             self._compensating = False
         return executed_now
 
@@ -891,22 +887,16 @@ class AgentRecSagaMethod(RecoveryMethod):
             call_args = args
             call_kwargs = dict(kwargs)
             sent_idempotency_key = False
-            if accepts_idem:
-                if sig is not None:
-                    try:
-                        ba = sig.bind(*args, **kwargs)
-                        existing = ba.arguments.get("idempotency_key")
-                        if existing is None or (isinstance(existing, str) and not existing.strip()):
-                            ba.arguments["idempotency_key"] = idem_key
-                        call_args = ba.args
-                        call_kwargs = dict(ba.kwargs)
-                        sent_idempotency_key = True
-                    except TypeError:
-                        existing = call_kwargs.get("idempotency_key")
-                        if existing is None or (isinstance(existing, str) and not existing.strip()):
-                            call_kwargs["idempotency_key"] = idem_key
-                        sent_idempotency_key = True
-                else:
+            if accepts_idem and sig is not None:
+                try:
+                    ba = sig.bind(*args, **kwargs)
+                    existing = ba.arguments.get("idempotency_key")
+                    if existing is None or (isinstance(existing, str) and not existing.strip()):
+                        ba.arguments["idempotency_key"] = idem_key
+                    call_args = ba.args
+                    call_kwargs = dict(ba.kwargs)
+                    sent_idempotency_key = True
+                except TypeError:
                     existing = call_kwargs.get("idempotency_key")
                     if existing is None or (isinstance(existing, str) and not existing.strip()):
                         call_kwargs["idempotency_key"] = idem_key
