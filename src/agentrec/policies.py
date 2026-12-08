@@ -171,8 +171,6 @@ ABLATIONS = (
                  description="No cancellation and no fencing: the last result stored wins."),
     PolicyConfig("no_correction_model", "online",
                  description="Claim-level invalidation without a correction model (isolates granularity)."),
-    PolicyConfig("unversioned_handoff", "online", correction=True, enforce_applicability=False,
-                 description="Reports are handed off without artifact identity (global latest-pass flag)."),
     PolicyConfig("file_lock", "online", correction=True, enforce_applicability=False,
                  effect_consistency="per_call_lock",
                  description="Ordinary per-path locking without artifact identity."),
@@ -187,7 +185,8 @@ ABLATIONS = (
     PolicyConfig("no_reconcile", "online", correction=True, reconcile="none",
                  description="After a lost acknowledgment, leave the outcome uncertain."),
     PolicyConfig("no_applicability", "online", correction=True, enforce_applicability=False,
-                 description="Applicability check off: any passing report may approve any artifact."),
+                 description="Applicability check off: reports are handed off without artifact identity, so any "
+                 "passing report may approve any artifact."),
 )
 
 ALL = {config.name: config for config in (*CORE, *EXTENDED, *ABLATIONS)}

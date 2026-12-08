@@ -87,19 +87,17 @@ class ReferenceAgent:
 
 
 _JSON = re.compile(r"\{.*\}|\[.*\]", re.S)
+_KEYWORD = re.compile(r"\b(ANSWER|CALL)\b")
 
 
 def parse_reply(text: str) -> tuple[str, Any] | None:
-    """`CALL {...}` or `ANSWER {...}` / `ANSWER [...]`; the last such line wins."""
-    for keyword in ("ANSWER", "CALL"):
-        index = text.rfind(keyword)
-        if index < 0:
-            continue
-        match = _JSON.search(text[index + len(keyword):])
+    """`CALL {...}` or `ANSWER {...}` / `ANSWER [...]`; the last keyword followed by valid JSON wins."""
+    for keyword in reversed(list(_KEYWORD.finditer(text))):
+        match = _JSON.search(text[keyword.end():])
         if match is None:
             continue
         try:
-            return keyword, json.loads(match.group(0))
+            return keyword.group(1), json.loads(match.group(0))
         except ValueError:
             continue
     return None

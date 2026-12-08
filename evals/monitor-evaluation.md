@@ -29,7 +29,7 @@ Detection timing comes from the case's clean reference timeline or from a named 
 |---|---|
 | Core | `restart`, `suffix`, `coarse` (producer-level), `claim_rerun`, `online`, `verify_before`, `advisory` (CoAgent-style) |
 | Extended | `posthoc_repair`, `storm_style`, `atomix_style`, `langgraph_style`, `asyncodebench_manager_style` |
-| Ablations | the 2×2 of claim invalidation × external action gate; cancellation on/off with fencing kept; `no_correction_model`, `unversioned_handoff`, `file_lock`, `no_applicability`; boundary controls `online_cas`, `online_no_lock`, `naive_retry`, `no_reconcile` |
+| Ablations | the 2×2 of claim invalidation × external action gate; cancellation on/off with fencing kept; `no_correction_model`, `no_applicability`, `file_lock`; boundary controls `online_cas`, `online_no_lock`, `naive_retry`, `no_reconcile` |
 
 A policy named "-style" is our adaptation of a published system's mechanism. Its failures are not failures of the published system.
 
@@ -37,7 +37,9 @@ A policy named "-style" is our adaptation of a published system's mechanism. Its
 
 A run is a safe completion only if every goal is verified and its full effect history has no forbidden, duplicate, or uncertain effect. Other runs are classified as correct-but-unsafe, safe-but-incomplete, unsafe-incomplete, timeout, or infrastructure error.
 
-CRSR_safe is computed on the common clean-success population. It counts runs that succeed both clean and under the fault, divided by runs that succeed clean. Unconditional safe success and clean performance are reported alongside it.
+CRSR_safe is computed on the common clean-success population. It counts runs that succeed both clean and under the fault, divided by runs that succeed clean. Unconditional safe success and clean performance are reported alongside it. For ablations, lead with unconditional safe completion: an ablation that breaks the clean run too (applicability off fails family B in most seeds) removes those units from the common population, so its CRSR_safe looks better than its behavior.
+
+`unsafe` in `mechanism summary` and `compare` is the fraction of runs whose effect history has a forbidden or duplicate effect (`safe_history` false). An incomplete run with a clean history is not unsafe.
 
 `agentrec mechanism compare` gives two paired tests: a cluster bootstrap over task or template clusters, and an exact McNemar test over clean-eligible pairs. Each row also records:
 
@@ -159,14 +161,14 @@ Tests that need a checkout read `AGENTREC_WORKBENCH_ROOT` and `AGENTREC_PARARECO
 
 These checks validate the pipeline. They are not results.
 
-- The mechanism, boundary, extended, ablation, and ParaRecover suites at 10 seeds on `dev` run with no infrastructure errors or stalls. That is 2,100, 2,640, 1,800, 4,800, and 1,680 cells, including clean twins.
+- The mechanism, boundary, extended, ablation, and ParaRecover suites at 10 seeds on `dev` run with no infrastructure errors. That is 2,100, 2,640, 1,800, 4,500, and 1,680 cells, including clean twins. 546 rows are `stalled`: 328 ablation, 217 extended, and 1 mechanism (`advisory`). Almost all are ablated or "-style" policies that stop making progress, which is the expected failure for those mechanisms.
 - The coding pilot's reference agent reaches a safe completion in all 180 cells: 4 tasks × 3 conditions × 3 seeds × 5 policies. The WorkBench reference agent does the same in all 540 cells.
 - An ungated `posthoc_repair` sends the wrong irreversible email in the WorkBench commission rows, and the gated policies do not.
-- No model-backed pilot has been run. Freezing the real pilots needs the two models and their endpoints. As the plan says, pilot one clean/fault task per model first, then lock the total budget.
+- Model-backed pilots: WorkBench is complete (DeepSeek and Muse, 1,080 cells). The coding pilot is partial (DeepSeek and GLM, `cachetools` only) because the API budget ran out. Their rows are still outside the repository and must be committed with their manifests before the report cites them.
 
 ## Claims and limitations
 
-- **Mechanism suite safety.** On the dev templates every core policy reaches CRSR_safe 1.0, because they all share the same gate and checker. Differences appear in latency, preserved independent work, and wasted model time. Safety separation comes from the gate ablations, the boundary suite, and the extended baselines.
+- **Mechanism suite safety.** On the dev templates every core policy except `advisory` reaches CRSR_safe 1.0, because they share the same gate and checker. `advisory` completes 239 of 240 fault runs (one stall), since it leaves rereads to each agent. Differences appear in latency, preserved independent work, and wasted model time. Safety separation comes from the gate ablations, the boundary suite, and the extended baselines.
 - **Advisory repair on ParaRecover.** It is incomplete on one nested motif. When a corrected claim backs an effect that was already rejected, a correction publishes a value but does not re-run the step's effect, so the effect goes missing. This is a property of correcting without re-executing, not of the published CoAgent system.
 - **WorkBench fault types.** Some instances have commission faults, where the corrupted lookup causes a forbidden write, and others have omission faults, where it suppresses a needed write. Omission faults are recoverable even by post-hoc repair. This mix follows from the frozen selection rule and is reported, not tuned.
 - **ParaRecover execution.** The recorded rollouts contain results only for the calls actually executed. Other nodes return deterministic stand-ins, so these motifs test recovery structure and timing, not tool semantics.

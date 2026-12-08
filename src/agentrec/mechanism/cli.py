@@ -36,9 +36,9 @@ def cmd_run(args: argparse.Namespace) -> None:
 
 def cmd_summary(args: argparse.Namespace) -> None:
     from .stats import crsr_safe, summarize
-    from .suite import load_rows
+    from .suite import latest_by_cell, load_rows
 
-    rows = load_rows(args.dir)
+    rows = latest_by_cell(load_rows(args.dir))
     summary = summarize(rows)
     crsr = crsr_safe(rows, sorted(summary))
     if args.json:
@@ -61,9 +61,9 @@ def cmd_summary(args: argparse.Namespace) -> None:
 
 def cmd_compare(args: argparse.Namespace) -> None:
     from .stats import compare
-    from .suite import load_rows
+    from .suite import latest_by_cell, load_rows
 
-    rows = load_rows(args.dir)
+    rows = latest_by_cell(load_rows(args.dir))
     print(json.dumps(compare(rows, args.a, args.b, iterations=args.iterations, seed=args.seed), indent=2))
 
 

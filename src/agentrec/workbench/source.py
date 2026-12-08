@@ -91,7 +91,8 @@ class WorkBench:
         if tool_name in self.side_effect_tools:
             raise WorkBenchError(f"{tool_name} has side effects; effects go through the gateway")
         tool = self.tools[tool_name]
-        raw = tool.func(**{key: value for key, value in arguments.items() if value is not None})
+        with _load_lock:
+            raw = tool.func(**{key: value for key, value in arguments.items() if value is not None})
         try:
             return json.loads(raw)
         except (TypeError, ValueError):
