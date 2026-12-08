@@ -75,6 +75,10 @@ Recovery scores include runs that already passed without recovery. Matching each
 
 The whole gap between restart and selective replay is the stale-test-report fault. Restart rescued 10 of 10 of those cases on GPT-OSS and 9 of 10 on Muse. Suffix and coarse rescued none. On every other fault the three methods rescued the same cases. The difference in final correctness between restart and suffix is significant on both models (exact McNemar, p = 0.012 and p = 0.004). One Muse coarse rerun ended in an API error and is not counted as a regression.
 
+Split by the labels in [the evaluation guide](evals/README.md#setup-and-faults), accidental faults caused 23 failures on GPT-OSS and 26 on Muse. Restart rescued 23 and 21 of them, and suffix and coarse rescued 13 and 12. Adversarial faults caused 10 and 12 failures, and every method rescued 10 on GPT-OSS and 9 on Muse. All 8 Muse failures that restart did not rescue are on task 16, whose clean run also fails: the model cannot do that task, so these are not recovery failures. The pairing script prints both splits.
+
+Recording dependencies adds almost no time. Over 1,146 GPT-OSS and Muse runs, writing the dependency record took 0.15 ms per run on average and 0.328 ms at most, under 0.001% of any run's length (19.5 to 293.5 s). [The overhead script](analysis/phase1_overhead.py) rebuilds these numbers from the saved rows.
+
 The two models do not have the same eligible set. Always-verify uses all 120 scheduled cases and is not ranked directly against the recovery fractions.
 
 #### Cost
