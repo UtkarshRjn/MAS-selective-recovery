@@ -41,4 +41,4 @@ Each coding directory contains `rows.jsonl`, `traces/`, `config.json`, `manifest
 
 The per-model READMEs link to the exact deployed source snapshots and original continuation metadata preserved in Git history. Those versions predate the current timing and checker changes. Model endpoint names and deployment paths remain in the configuration for reproducibility.
 
-Run commands and model options are documented in the [coding experiment guide](../../evals/README.md). `analysis/phase1_tables.py` rebuilds the Qwen tables only.
+Run commands and model options are documented in the [coding experiment guide](../../evals/README.md). `analysis/phase1_tables.py` rebuilds the Qwen tables only. `analysis/phase1_paired.py` pairs each faulty coding run with its recovery runs and reports rescues and regressions.

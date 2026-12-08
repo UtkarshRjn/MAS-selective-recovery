@@ -62,7 +62,20 @@ Each task/condition has one observation per model, at temperature 0 and seed 0, 
 
 Each task has 12 scheduled fault/stage combinations, so 10 tasks make 120 attempts. GPT-OSS confirmed 96 injections. Muse confirmed 95. Each model had 24 inapplicable attempts with no suitable target. These are excluded from recovery scores. Muse also had one faulty run with no saved state, so each recovery method skipped that row. Coarse's Muse score counts one API error as unsuccessful. Its cost row below uses the 94 reruns that finished with a cost record.
 
-Recovery scores include runs that already passed without recovery. A rescue rate still needs those 33 GPT-OSS failures, and the corresponding Muse failures, matched one by one. The two models do not have the same eligible set. Always-verify uses all 120 scheduled cases and is not ranked directly against the recovery fractions.
+Recovery scores include runs that already passed without recovery. Matching each faulty run with its recovery runs separates the two. [The pairing script](analysis/phase1_paired.py) rebuilds this table from the saved rows.
+
+| Paired outcome | GPT-OSS 120B | Muse Glimmer 30B |
+|---|---:|---:|
+| Failed without recovery | 33 of 96 | 38 of 95 |
+| Rescued by restart | 33/33 | 30/38 |
+| Rescued by suffix replay | 23/33 | 21/38 |
+| Rescued by coarse replay | 23/33 | 21/38 |
+| Correct runs broken by restart | 1/63 | 0/57 |
+| Correct runs broken by suffix or coarse replay | 0/63 | 0/57 |
+
+The whole gap between restart and selective replay is the stale-test-report fault. Restart rescued 10 of 10 of those cases on GPT-OSS and 9 of 10 on Muse. Suffix and coarse rescued none. On every other fault the three methods rescued the same cases. The difference in final correctness between restart and suffix is significant on both models (exact McNemar, p = 0.012 and p = 0.004). One Muse coarse rerun ended in an API error and is not counted as a regression.
+
+The two models do not have the same eligible set. Always-verify uses all 120 scheduled cases and is not ranked directly against the recovery fractions.
 
 #### Cost
 
@@ -209,5 +222,6 @@ uv run agentrec who-when summary
 | [evals/travel-and-external.md](evals/travel-and-external.md) | Travel, graph, and external benchmark instructions. |
 | [artifacts/phase1/](artifacts/phase1/) | Committed Qwen results, traces, and source revisions. |
 | [analysis/phase1_tables.py](analysis/phase1_tables.py) | Rebuilds the Qwen tables from saved rows. |
+| [analysis/phase1_paired.py](analysis/phase1_paired.py) | Pairs each faulty coding run with its recovery runs: rescues, regressions, and exact McNemar tests. |
 | [docs/phase1_report.tex](docs/phase1_report.tex) | Report source. From `docs/`, run `pdflatex` twice. The figure is `monitor_compact.pdf`. |
 | [Phase 1 report (PDF)](docs/phase1_report.pdf) | Design, experiments, results, and limitations. |
