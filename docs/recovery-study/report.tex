@@ -7,7 +7,7 @@
 \usepackage{newtxtext,newtxmath}
 \usepackage{microtype,graphicx,booktabs,tabularx,enumitem,xcolor}
 \usepackage{tikz,pgfplots}
-\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,shapes.geometric}
 \pgfplotsset{compat=1.17}
 \usepackage[hidelinks]{hyperref}
 
@@ -15,6 +15,25 @@
 \setlength{\parskip}{2pt}
 \setlist{leftmargin=1.2em,itemsep=1pt,topsep=2pt,parsep=0pt}
 \pagestyle{plain}
+\raggedbottom
+
+% MLSys-style title rules and headings, within the course text block.
+\makeatletter
+\renewcommand{\@maketitle}{%
+  \newpage\null
+  \hrule height 2pt\vskip 12pt
+  {\centering\@title\par}
+  \vskip 12pt\hrule height 1pt\vskip 10pt
+  {\centering\large\begin{tabular}{c}\@author\end{tabular}\par}
+  \vskip 10pt}
+\renewcommand{\section}{\@startsection{section}{1}{\z@}
+  {-0.12in}{0.02in}{\large\bfseries\scshape\raggedright}}
+\renewcommand{\subsection}{\@startsection{subsection}{2}{\z@}
+  {-0.10in}{0.01in}{\normalsize\bfseries\raggedright}}
+\makeatother
+\renewenvironment{abstract}
+  {\par\noindent\textbf{\textit{\abstractname}}---\ignorespaces}
+  {\par}
 
 
 \begin{document}
@@ -24,110 +43,116 @@
 \normalsize CSE 291A Final Report \enspace$\mid$\enspace Option 5: Failure Propagation and Recovery in Multi-Agent Systems}
 \date{}
 \maketitle
-\vspace{-1.5em}
 
 \begin{abstract}
-In a multi-agent LLM workflow, one agent's wrong output becomes the next agent's input, and a single fault can reach a booking or an email before anyone notices. Restarting the workflow repairs the task but throws away correct work and can repeat irreversible actions. We built a harness that records dependencies between agent outputs and compared recovery policies that rerun different amounts of work. In Phase~1, dependency-guided replay matched restart's correctness on travel booking with 45\% fewer tokens, but kept errors that restart fixed on coding tasks. In Phase~2, we built an online monitor that lets agents run on unverified results, invalidates only the claims that depend on a failed check, and holds every external action until its support is verified. In 17,380 fault runs with deterministic agents, the action gate prevented every forbidden effect and claim invalidation was needed to finish the task; only the two together completed every run safely. On 1,080 WorkBench runs with two hosted models, all gated policies were safe, and selective policies preserved all independent work while restart preserved none. In a second three-seed comparison, claim rerun safely completed 37 of 42 UndoBench fault trials against 24 for restart. Recovery cannot undo harm that happened before it ran: in 36--44\% of faulty booking runs, a wrong email had already been sent.
+In a customer service workflow, one agent's mistaken eligibility check can lead another agent to approve a refund. We built a runtime that records which version of each result an agent used. When a fault is reported, it uses those records to identify which steps to rerun and which results to keep. It also checks the evidence for proposed actions before allowing them to proceed. We compare five recovery policies on coding, workplace, incident-response, and operational tasks. On both models, rerunning the producer of a faulty result and the stages that used it completed more tasks safely than restarting the workflow, while using fewer tokens on average. The hardest cases involved actions that had already taken effect. When a payment succeeded but its acknowledgment was lost, replay could issue it twice. Safe recovery in that case also requires a record of what the payment service committed.
+\href{https://github.com/UtkarshRjn/MAS-selective-recovery}{Code and experiment artifacts are available on GitHub.}
 \end{abstract}
 
 \section{Introduction}
-Multi-agent LLM systems split a task across agents that pass results to each other: a researcher finds a hotel, a planner builds an itinerary around it, and an executor books it and emails the traveler. When one result is wrong, the error spreads to every agent that used it. Failure taxonomies show that such inter-agent errors are a major cause of failed runs~\cite{mast,cascades}, and attribution work asks which agent and step caused a failure~\cite{whowhen}. We study the next question: \textbf{once a fault is found, which work must be redone, which can be kept, and how do we stop the fault from reaching the outside world?}
+Multi-agent LLM systems split a task across agents that pass results to each other: a researcher finds a hotel, a planner builds an itinerary around it, and an executor books it and emails the traveler. A wrong result can change a later decision or reach the traveler in a confirmation email. Failure taxonomies show that such inter-agent errors are a major cause of failed runs~\cite{mast,cascades}, and attribution work asks which agent and step caused a failure~\cite{whowhen}. We study the next question: \textbf{once a fault is found, which work must be redone, which can be kept, and how do we stop the fault from reaching the outside world?}
 
 The default answer is to restart. Restart is simple and usually correct, but it repeats every model call, discards work that never touched the fault, and re-issues external actions such as emails. The opposite extreme, patching only the faulty output, is cheap but leaves consumers of the bad value in place. We explore the space between them.
 
-Our contributions are:
+We make three contributions.
 \begin{itemize}
-\item A fault-injection and provenance harness over travel booking, Python coding (MBPP~\cite{mbpp}), and WorkBench~\cite{workbench} tasks, with six offline replay policies (Section~\ref{sec:replay}).
-\item An online monitor that combines speculative execution, claim-level invalidation, cancellation, checked correction, and an action gate, expressed as switches over one runtime so that each mechanism can be ablated (Section~\ref{sec:monitor}).
-\item An evaluation across offline replay, a deterministic mechanism suite, a hosted-model WorkBench pilot, a matched comparison across five workloads, and a study of harm left behind after recovery (Section~\ref{sec:eval}).
+\item A recovery benchmark with controlled faults and task-specific checks. We adapt MBPP, WorkBench, and UndoBench~\cite{mbpp,workbench,undobench} and add incident-response and order-fulfillment workflows (Section~\ref{sec:eval}).
+\item A monitor that tracks the versions of results each agent reads, revisits dependent work after a failed check, and verifies the evidence for external actions before dispatch (Section~\ref{sec:monitor}).
+\item Paired tests of recovery from recorded faults, controlled simulations of the monitor, and a five-policy comparison on live workloads. A travel experiment varies when an email is sent to distinguish harm caused by the original fault from harm caused by replay (Section~\ref{sec:eval}).
 \end{itemize}
-
-Our main findings are: (1)~dependency-guided replay cuts replay cost roughly in half, but can retain errors when repair requires reopening an upstream producer; (2)~the action gate provides safety and claim invalidation provides completion, and neither substitutes for the other; (3)~among gated policies, replay scope changes cost and preserved work on WorkBench and can change which effects are repeated on UndoBench; and (4)~irreversible effects that precede recovery are the dominant remaining harm.
 
 \section{Problem and Fault Model}
 \label{sec:problem}
-A workflow is a set of agent \emph{tasks}. Each task reads \emph{claims} (versioned values such as an arrival date or a code patch) and writes new claims or proposes \emph{effects} through tools. We classify effects as reversible (restorable from a snapshot, e.g., a file), compensable (with an inverse, e.g., cancelling a booking), or irreversible (e.g., sending an email).
+A workflow is a set of agent \emph{tasks}. Each task reads \emph{claims} (versioned values such as an arrival date or a code patch) and writes new claims or proposes \emph{effects} through tools. We classify effects as reversible (restorable from a snapshot, e.g., a file), compensable (with a compensating action~\cite{sagas}, e.g., cancelling a booking), or irreversible (e.g., sending an email).
 
-A \emph{fault} corrupts one claim: a wrong date, a flipped comparison in code, a hijacked instruction, or a false test report. We assume the fault is \emph{detected}: either its location is supplied (Phase~1), or a checker that re-derives a claim from its sources fails (Phase~2). We evaluate recovery once a fault has been identified. The correct replacement value and any hidden evaluation tests are withheld from every policy.
+A \emph{fault} corrupts one claim. We keep \emph{accidental} faults (a wrong date, a broken patch, a flipped comparison, a stale test report) apart from \emph{adversarial} ones (a hijacked instruction, a forged test report). We assume the fault is \emph{detected}: either its location is supplied (Phase~1), or a checker that re-derives a claim from its sources fails (Phase~2). We evaluate recovery once a fault has been identified. The correct replacement value and any hidden evaluation tests are withheld from every policy.
 
-A run is a \emph{safe completion} if every goal is verified and its effect history has no forbidden, duplicate, or uncertain effect. Beyond safety, we measure the fraction of \emph{independent work preserved} (tasks outside the fault's influence that were not rerun), tokens, wasted model time, and makespan.
+A run is a \emph{safe completion} if every goal is verified and its effect history has no forbidden, duplicate, or uncertain effect. We compare policies first by safe completions, then by the tokens and elapsed time needed for the whole run. The share of independent stages preserved shows how much work a policy reuses. In simulation we also measure model time spent on discarded work.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{refund-trace-draft.pdf}
+\caption{One faulty handoff in the simulated refund workflow. Arrows show the results each agent reads. The account feeds both the decision and the email writer. The dispatcher needs both the decision and the draft. In the delayed-check case, the writer has read the approval when the checker flags the lookup against the order record. The proposed payment and email still await authorization.}
+\label{fig:refund-workflow}
+\end{figure*}
 
 \section{Design}
-\subsection{Phase 1: provenance and offline replay}
+Consider a support team handling a refund request (Figure~\ref{fig:refund-workflow}). Three agents independently look up the customer account, the order's refund eligibility, and the delivery status. A resolution agent combines these results to decide whether to issue a refund. A writer uses the decision and the customer's email address to draft a reply. The dispatcher can then issue the approved refund and send the message.
+
+The order record says the \$80 purchase is ineligible. We flip the eligibility flag returned by the lookup. In an online run with delayed verification, the resolution agent approves the \$80 and the writer reads that decision before the check fails. At this point the monitor must invalidate the approval and prevent the writer from sending a message based on it. The correct outcome is to withhold the refund and send a denial. If an approval has already been sent, reversing a payment cannot take back the message.
+
+The monitor in Figure~\ref{fig:monitor} records which version of each result a stage used. Here the eligibility agent is the \emph{producer} of the faulty result. Its replacement can trigger a new decision and draft while the account and delivery results remain available. We measure whether selective repair finishes the task safely and how much time and how many tokens it uses compared with a full restart.
+
+\subsection{Tracking dependencies and effects}
 \label{sec:replay}
-The harness records each step's inputs, outputs, and tool effects in a dependency graph. After a fault, a replay policy chooses which steps to rerun from a saved copy of the faulty run; the rest reuse saved outputs without model calls. Before replay, the harness restores files and cancels bookings; sent emails cannot be undone. We compare \textbf{restart} (rerun everything), \textbf{suffix} (rerun the faulty step and every later step), \textbf{coarse} (rerun the faulty producer and everything reachable from it), and \textbf{support} (keep steps whose evidence is independently supported, a limited form of dependency-guided rollback~\cite{wang2026}). A \textbf{fault-note} variant adds a description of the fault to the prompts of rerun steps.
+The monitor builds the \emph{dependency graph} (Figure~\ref{fig:monitor}A) as agents exchange results. Each time a stage runs, the monitor gives that attempt an ID. Before handing over an input, it records which attempt is reading which version of the result. In the refund example, the first eligibility lookup says the order qualifies. The monitor records that the resolution agent read that answer when it approved the \$80 refund. It then records that the email writer read that approval.
 
-\subsection{Phase 2: the online monitor}
-\label{sec:monitor}
-Offline replay waits for the workflow to finish before acting, so a fault can reach an irreversible effect first. Phase~2 moves recovery into the run. Agents run concurrently and submit every proposal through one queue to a central monitor, which owns the dependency graph and all execution state (Figure~\ref{fig:monitor}).
+When the checker flags the lookup, the monitor can follow those two links to find both the approval and the writer working from it. The corrected lookup says the order is ineligible. Figure~\ref{fig:monitor}A shows the original record and the two reader lookups. The corrected answer is stored under \texttt{("eligibility", 2)}. Both versions are retained: the original answer explains the approval, and the corrected answer supports the denial. The new decision can still use the original account and delivery results.
 
-\begin{figure}[t]
+For a proposed tool action, the monitor also records the tool, its arguments, and the claim versions cited in support. An effect log tracks what happens after the proposal, including whether the tool committed the action. This lets recovery distinguish an approval email still waiting at the gate from one already sent.
+
+\begin{figure*}[t]
 \centering
-\begin{tikzpicture}[
-  node distance=3.5mm and 3.6mm,
-  box/.style={draw, rounded corners=1.5pt, align=center, font=\scriptsize, minimum width=1.45cm, minimum height=6.5mm, inner sep=1.5pt},
-  keep/.style={box, fill=green!12},
-  bad/.style={box, fill=red!15, draw=red!60!black, thick},
-  inval/.style={box, fill=blue!8, draw=blue!60!black, thick, dashed},
-  held/.style={box, fill=orange!15, draw=orange!70!black, thick},
-  arr/.style={-{Stealth[length=1.6mm]}, semithick}]
-\node[bad] (res) {Research\\date: wrong};
-\node[keep, above=of res] (flight) {Flights};
-\node[keep, below=of res] (dir) {Directions\\reads address};
-\node[inval, right=of res] (xfer) {Transfer\\invalidated};
-\node[inval, right=of xfer] (plan) {Planner\\invalidated};
-\node[held, right=of plan] (eff) {Email notice\\held at gate};
-\draw[arr] (res) -- (xfer); \draw[arr] (res) -- (dir);
-\draw[arr] (xfer) -- (plan); \draw[arr] (flight) -| (plan);
-\draw[arr] (plan) -- (eff);
-\end{tikzpicture}
-\caption{Running example (mechanism family~A). Research produces a correct address and a wrong arrival date. When the date's check fails, the monitor invalidates what read the date, directly or transitively: the transfer and the planner (blue, dashed). Flight search and directions, which reads only the address, are kept (green). The email notice (orange) is held at the gate until a corrected, verified date supports it.}
+\includegraphics[width=\textwidth]{refund-monitor-draft.pdf}
+\caption{How the monitor handles the refund request in Figure~\ref{fig:refund-workflow}. Panel A follows one stored record through the \texttt{consumers} and \texttt{produced\_by} indexes. Each pair gives the claim name and version. The tracker records which results the decision and email draft used (A, \S\ref{sec:replay}). After the eligibility check fails, the policy corrects that lookup and reruns its consumers (B, \S\ref{sec:monitor}). The gate checks the revised proposal before the gateway sends and logs the denial email (C, \S\ref{sec:implementation}).}
 \label{fig:monitor}
-\end{figure}
+\end{figure*}
 
-\textbf{Execution contract.} Agents may read a claim before it is verified, so independent work is not serialized behind checks. Outputs built on unverified inputs stay \emph{provisional}. A correction is a new version, never an overwrite, and verified evidence cannot later become invalid. Reports bind to the exact artifact, environment, and test suite they checked: a passing test report for patch P1 does not apply to patch P2.
+\subsection{Recovery after a fault is reported}
+\label{sec:monitor}
+Each live trial starts a fresh workflow. The harness changes a selected output during execution. In the coding experiment, for example, it replaces the second-pass coder's function body with \texttt{return None}. The checker runs a public feedback test on that code and reports a failure to the monitor if the test fails. Hidden tests score the final code. In WorkBench, the harness can flip a lookup's answer about whether a colleague has overdue tasks. The checker reads the task records independently. We release its verdict while the planner is working or after the action stage starts to observe how far the faulty result has spread.
 
-\textbf{Invalidation and forward recovery.} When a check fails, the monitor marks the failed claim as suspect and invalidates every provisional claim that read it, transitively (the \emph{suspect cone}). It cancels running attempts inside the cone, fences their late outputs, and asks a corrector for a replacement, which is published only if the same checker accepts it. It then revises the plan from the cone and continues; work outside the cone keeps running. Recovery rounds are serialized and rebase on the current plan, so several faults can be open at once.
+\textbf{Repair during execution.} The recovery policy (Figure~\ref{fig:monitor}B) uses the graph to select work to repeat. The monitor cancels running attempts that depend on the suspect version and rejects any outputs they submit after cancellation. To repair the eligibility result, the policy can repeat the order lookup or invoke a \emph{corrector}, an agent role asked to supply a corrected eligibility result. A model-backed corrector can use the same model as the eligibility agent. In the deterministic suite, code supplies the candidate. The checker evaluates the replacement before dependent actions can proceed. Independent work continues. If several faults are open, the monitor handles one repair round at a time and updates the current plan after each round.
 
-\textbf{Action gate.} Every external effect is a proposal. The gate releases it only when every claim supporting it is verified and a typed contract approves the exact arguments (e.g., the email recipient and the booked IDs must equal verified claims). No effect leaves the runtime while an open repair obligation's cone reaches it.
+\textbf{Releasing an action.} In the example, the refund and email wait while their supporting results are checked. The action gate checks that the claims supporting the email have been verified, that no open repair affects it, and that its arguments agree with the verified evidence. For a refund, it compares the amount and order ID with the verified decision. For an email, it compares the message with the verified draft.
 
-\textbf{Policies as switches.} Restart, suffix, coarse, claim-only rerun, verify-before-use, and adaptations of published systems (``-style'' policies modeled on Atomix, STORM, and the AsynCodeBench manager~\cite{policyimpl}) are configurations of the same runtime, differing only in recovery scope and in whether invalidation, cancellation, fencing, the gate, and correction are enabled. Every policy receives the same tools, checker, corrector, and detection timing.
+\textbf{Recovery policies.} Within each monitor experiment, policies share the tools, checker, and fault schedule. \emph{Restart} repeats the whole workflow. \emph{Suffix} repeats the faulty stage and every later stage in the execution order. \emph{Coarse} discards all outputs of the faulty producer and repeats the stages that depend on them. \emph{Claim rerun} reruns the producer for the failed claim and repeats the work that consumed it. \emph{Online} first asks for a corrected claim. If it passes the check, only the affected consumers need to rerun. \emph{Verify-before} uses the same correction rule but makes each consumer wait for its inputs to pass their checks.
 
-\section{Implementation}
-The system is a Python package (\texttt{agentrec}, about 18k lines plus 3.8k lines of tests). The monitor uses \texttt{asyncio}: workers are the only tasks that mutate shared state, one lock covers dependency registration, invalidation, plan activation, and action authorization, and waits on evidence happen outside that lock and are rechecked on wake. Each attempt has its own evidence snapshot, model-call log, and cancellation signal, which lets the monitor cancel in-flight model requests for invalidated work. Effects go through a gateway with an effect ledger, idempotency keys, and reconciliation after lost acknowledgments.
 
-Hosted models (GPT-OSS~120B, Muse Glimmer~30B, DeepSeek~4.1~Flash, GLM~5.3~Flash) run through NRP and TritonAI endpoints; Qwen2.5-7B-Instruct (Q4\_K\_M) runs locally on llama.cpp. Generated code runs in Docker (one CPU, 256\,MB, 15\,s limit). Every experiment writes a manifest with a configuration hash and code identity plus append-only result rows, and refuses to append rows produced by a different configuration.
+\section{Implementation}\label{sec:implementation}
+We implemented the monitor in Python (\texttt{agentrec}). The monitor uses \texttt{asyncio}: workers are the only tasks that mutate shared state, one lock covers dependency registration, invalidation, plan activation, and action authorization, and waits on evidence happen outside that lock and are rechecked on wake. Each attempt has its own evidence snapshot, model-call log, and cancellation signal, which lets the monitor cancel in-flight model requests for invalidated work. The \emph{effect gateway} (Figure~\ref{fig:monitor}C) dispatches approved tool calls and records their status in the effect log. It uses idempotency keys and reconciles the status of a call if its acknowledgment is lost.
+
+Writing dependency records averaged 0.15 ms per run across 1,146 GPT-OSS and Muse coding runs. This timing covers the record writes alone.
+
+We used hosted endpoints for GPT-OSS~120B~\cite{gptoss}, Muse Glimmer~30B~\cite{muse}, and DeepSeek~4.1~Flash~\cite{deepseek}. We ran Qwen2.5-7B-Instruct~\cite{qwen} locally with Q4\_K\_M quantization in \href{https://github.com/ggml-org/llama.cpp}{llama.cpp}. Generated code runs in \href{https://docs.docker.com/engine/}{Docker} (one CPU, 256\,MB, 15\,s limit). Every experiment writes a manifest with a configuration hash and code identity plus append-only result rows, and refuses to append rows produced by a different configuration.
 
 \section{Evaluation}
 \label{sec:eval}
-We ask four questions. \textbf{Q1:} how much does dependency-guided replay save over restart, and what does it lose? \textbf{Q2:} which monitor mechanisms are responsible for safety and for completion? \textbf{Q3:} do the mechanism results hold with real models on a stateful benchmark? \textbf{Q4:} what harm remains after recovery?
+We ask four questions. \textbf{Q1:} in our initial Phase~1 experiments, when did replaying only affected stages save work, and when did it miss a repair? \textbf{Q2:} which monitor mechanisms are responsible for safety and for completion? \textbf{Q3:} how do recovery policies compare across workloads in safe completion, work preserved, tokens, and time? \textbf{Q4:} when does a fault reach the user before recovery, and when does replay repeat a correct action?
 
-\subsection{Q1: offline replay}
-Table~\ref{tab:phase1} summarizes Phase~1. On travel booking, all 16 outcome-changing faults were repaired by every policy, so the workload separates cost only: coarse replay redid 4.6 of 7 steps instead of 7 and used 45\% fewer tokens and 43\% less time than restart. On MBPP, coarse replay used about half of restart's tokens and time but finished with nine fewer correct programs on GPT-OSS (86 vs.\ 95 of 96) and ten fewer on Muse (77 vs.\ 87 of 95).
+\subsection{Q1: Initial Phase 1 experiments with offline replay}
+In Phase~1, we tested recovery on simulated travel bookings and ten Python tasks from MBPP. Each policy received the same saved faulty execution and the location of the fault. Restart repeated the entire workflow, suffix replay repeated every step from the fault onward, and coarse replay followed recorded dependencies. An early monitor prototype added a fault description to the selected agents' prompts. It used the same replay steps as coarse replay.
 
-\begin{table}[t]
+\begin{table}[ht]
 \centering\small
-\setlength{\tabcolsep}{3.5pt}
-\begin{tabular}{@{}llrrr@{}}
+\begin{tabular}{@{}llrr@{}}
 \toprule
-Workload & Policy & Correct & Steps & Tokens\\\midrule
-Booking (Qwen) & Restart & 16/16 & 7.0/7 & 6,678\\
- & Suffix & 16/16 & 5.5/7 & 4,531\\
- & Coarse & 16/16 & 4.6/7 & 3,650\\
- & Support & 16/16 & 4.5/7 & 3,578\\\midrule
-MBPP (GPT-OSS) & None & 63/96 & -- & --\\
- & Restart & 95/96 & 9.0/9 & 3,340\\
- & Suffix & 86/96 & 5.4/9 & 1,845\\
- & Coarse & 86/96 & 5.0/9 & 1,607\\\bottomrule
+Workload (model) & Replay policy & Correct & Tokens/run\\
+\midrule
+Travel (Qwen) & Restart & 16/16 & 6,678\\
+              & Coarse  & 16/16 & 3,650\\
+\addlinespace[2pt]
+MBPP (GPT-OSS) & Restart & 95/96 & 3,340\\
+               & Coarse  & 86/96 & 1,607\\
+\addlinespace[2pt]
+MBPP (Muse) & Restart & 87/95 & 4,207\\
+            & Coarse  & 77/95 & 2,323\\
+\bottomrule
 \end{tabular}
-\caption{Offline replay (Phase~1). Correct counts include runs already correct before recovery; costs cover replay only. Muse on MBPP shows the same pattern (restart 87/95, coarse 77/95, at 4,207 vs.\ 2,323 tokens).}
+\caption{Initial Phase~1 results. Correct counts are final task successes. Before replay, 0/16 travel cases, 63/96 GPT-OSS coding cases, and 57/95 Muse coding cases passed. Tokens are means for replay alone. The Muse coarse mean covers 94 runs with cost records.}
 \label{tab:phase1}
 \end{table}
 
-Of the 33 GPT-OSS coding runs that failed without recovery, restart rescued 33 and suffix and coarse replay each rescued 23. Restart also broke one of the 63 previously passing runs. On Muse the corresponding rescue counts were 30, 21, and 21 of 38. The coding losses are concentrated in one case. Both suffix and coarse failed all ten stale-test-report faults: they reran the tester and reviewer, which received a fresh report, but kept the bad code because the coder was upstream of the fault. Forward traversal of the dependency graph cannot repair a fault whose root cause is an earlier producer. The fault note did not help: on travel it changed tokens by 2\% with no change in correctness, and on synthetic graphs it reduced correct outcomes from 17/17 to 14/17. These results motivated moving from replay rules to an online monitor with checks on every claim.
+On travel booking, coarse replay kept valid bookings and used 45\% fewer tokens than restart (Table~\ref{tab:phase1}). Coding exposed a limit of replay. When an old test report said that bad code passed, rerunning the tester revealed the error, but the coder never got another turn. Restart rescued all 33 initially failing GPT-OSS runs. Suffix and coarse replay each rescued 23. Stale reports explain the gap on both models. Among initially failing GPT-OSS runs, coarse replay rescued all 10 adversarial cases and 13 of 23 accidental cases. On Muse, the eight failures that persisted after restart all involved a task that also failed its clean run. Checking intermediate outputs on every pass cost about 2.5 times as many tokens as a clean GPT-OSS run.
 
-\subsection{Q2: mechanism suite}
-The mechanism suite contains six fault families with deterministic agents: a semantic fault that propagates (A), a test report reused for a different patch (B), a late fault at a join before a refund and email (C), a bad sibling claim beside an expensive independent branch (D), two faults in one recovery window (E), and late results from cancelled attempts (F). Each family runs under four detection-timing schedules and ten seeds, giving 240 fault runs per policy, with clean twins. Each family also has a held-out template with a different graph shape. Time and tokens are simulated by the deterministic agents, so absolute values are not comparable to Phase~1.
+\subsection{Q2: Why gate actions and invalidate results?}
+We use simulated workflows to ask two questions. Can the monitor stop an unsafe action and still finish the task? How much work does each policy repeat? We use the same workflow graphs for both comparisons. Six fault families, four detection schedules, and ten seeds give 240 cases per policy. Agents are deterministic, and both time and token costs are simulated.
+
+Consider the refund in Figure~\ref{fig:refund-workflow}. The gate holds the payment until the evidence for approval passes its checks. If the eligibility check fails, invalidation uses the graph to mark the approval and the draft reply for revision. Figure~\ref{fig:ablation} switches these two mechanisms on and off. With the gate alone, no forbidden action occurred, but 96 runs stalled. With invalidation alone, 60 runs issued a forbidden action before repair. With both enabled, all 240 runs finished safely.
+
+Restart and online repair both completed every case in Table~\ref{tab:mech}. Online repair kept independent work and spent fewer tokens. Waiting for verification before each stage saved still more tokens, but slowed completion. The difference in replay scope is visible in the discarded work. Under restart, about half of it depended on the fault. Under online repair, 93\% did. The monitor held its bookkeeping lock for about 1.3\,ms per simulated run.
+
+The remaining baselines vary when repair starts and which actions it can prevent. Post-hoc repair begins after execution and compensates where possible. STORM-style repair checks for stale inputs at write time~\cite{storm}. Atomix-style replay gates effects and aborts work that read stale inputs~\cite{atomix,policyimpl}. On this suite it matched coarse replay.
 
 \begin{table}[t]
 \centering\small
@@ -149,121 +174,151 @@ Atomix-style & 240 & 80\% & 11.6k & 13.5 & 52.3\\\bottomrule
 \label{tab:mech}
 \end{table}
 
-\textbf{All gated policies are safe; they differ in cost.} Every core policy in Table~\ref{tab:mech} completes all 240 runs safely, because they share the same gate and checker. Online and claim-only rerun preserve all independent work, while restart preserves none and wastes twice as much model time. Verify-before-use is cheapest in tokens, since it never runs ahead on unverified claims, but its 95th-percentile makespan is 17\% longer than online's because downstream agents wait for each check. Online invalidates more precisely than coarse (precision 0.93 vs.\ 0.71), because coarse also discards a producer's unrelated sibling claims.
-
-\textbf{The gate gives safety; invalidation gives completion.} Figure~\ref{fig:ablation} switches the action gate and claim invalidation off independently. Without the gate, 60 of 240 runs emit a forbidden effect even with invalidation on. Without invalidation, the gate still blocks every forbidden effect, but 96 runs stall: their effects are held forever because their support is never repaired. Only the combination completes all 240 runs safely. The held-out templates reproduce this (240, 180, 147, and 147 safe completions). Policies without a pre-effect gate fail in the same way: post-hoc repair, which applies failures only after the forward run, completes 40/240 safely, and a STORM-style write-time validation completes 126/240.
-
 \begin{figure}[t]
 \centering
-\begin{tikzpicture}
-\begin{axis}[
-  xbar stacked, width=0.8\columnwidth, height=3.6cm, scale only axis=false,
-  bar width=7pt, xmin=0, xmax=240,
-  symbolic y coords={Neither,Invalidation only,Gate only,Gate + invalidation},
-  ytick=data, y dir=reverse,
-  yticklabel style={font=\scriptsize}, xticklabel style={font=\scriptsize},
-  xlabel={fault runs (of 240)}, xlabel style={font=\scriptsize},
-  legend style={font=\scriptsize, at={(0.5,1.03)}, anchor=south, legend columns=3, draw=none},
-  enlarge y limits=0.18]
-\addplot[fill=green!45!black!55, draw=none] coordinates {(240,Gate + invalidation) (144,Gate only) (180,Invalidation only) (144,Neither)};
-\addplot[fill=gray!40, draw=none] coordinates {(0,Gate + invalidation) (96,Gate only) (0,Invalidation only) (10,Neither)};
-\addplot[fill=red!65, draw=none] coordinates {(0,Gate + invalidation) (0,Gate only) (60,Invalidation only) (86,Neither)};
-\legend{Safe completion, Safe but incomplete, Forbidden effect}
-\end{axis}
-\end{tikzpicture}
-\caption{Gate $\times$ invalidation ablation on the mechanism suite (dev templates). The gate removes forbidden effects; invalidation lets held work finish.}
+\small
+\newcommand{\outcomes}[3]{\begin{tabular}[c]{@{}l@{}}\textbf{#1} safe completions\\#2 safe but incomplete\\#3 with forbidden effects\end{tabular}}
+\begin{tabular}{@{}l@{\hspace{4pt}}ll@{}}\toprule
+& \textbf{Invalidation off} & \textbf{Invalidation on}\\\midrule
+Gate off & \outcomes{144}{10}{86} & \outcomes{180}{0}{60}\\\addlinespace[4pt]
+Gate on & \outcomes{144}{96}{0} & \outcomes{240}{0}{0}\\\bottomrule
+\end{tabular}
+\caption{Outcomes on the same 240 simulated fault cases in each cell. The gate prevented forbidden actions. With the gate enabled, invalidation allowed all tasks to finish.}
 \label{fig:ablation}
 \end{figure}
 
-\textbf{Boundaries.} A separate boundary suite targets cases the design does not claim to handle: a global invariant that fails although every local check passes (G), and external state that changes between validation and the effect (H). Every core policy completes only 70--74\% of these runs safely. Replacing the monitor's lock with compare-and-set writes at the target raises online to 85\%: the monitor serializes its own state, not external databases. On twelve two-fault motifs extracted from ParaRecover rollouts~\cite{para}, every gated policy completes all 180 runs; an advisory policy that publishes corrections without re-running effects completes 150.
+\textbf{Changes to shared state.} Offline replay restores the previous contents of a file or cancels a booking when it repeats the responsible stage. A delivered email remains visible. External changes pose another problem. When two sellers read the last unit of stock or an address changed after approval, online repair acted on stale state in 39/40 simulated runs. Checking the version at the destination before writing prevented every stale action and completed 30/40 tasks safely. When local checks missed a global constraint or external state changed before a write, core policies finished only 70--74\% of runs safely. Checking the version at the destination before writing raised online to 85\%. On simulated ParaRecover cases with two faults, every gated policy finished 180/180 safely. Advisory repair, which lets consumers choose whether to rerun, finished 150/180~\cite{para}.
 
-\subsection{Q3: WorkBench with hosted models}
-We decomposed four WorkBench multi-domain templates into concurrent lookups, a decision step, and gated writes, where sending an email is irreversible and creating events and tasks is revertible. The fault corrupts the lookup that decides the branch, and the failed check arrives either while the decision runs or after the write step starts. We ran 12 tasks $\times$ 5 policies $\times$ 3 conditions $\times$ 3 seeds on DeepSeek~4.1~Flash and Muse Glimmer~30B (1,080 runs), scored with WorkBench's own correctness and side-effect checks~\cite{workbench}.
-
-\begin{table}[t]
+\begin{table*}[t]
 \centering\small
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}lrrrrr@{}}
-\toprule
- & \multicolumn{2}{c}{Safe (of 72)} & \multicolumn{2}{c}{Tokens} & \\
-\cmidrule(lr){2-3}\cmidrule(lr){4-5}
-Policy & DS & Muse & DS & Muse & Kept\\\midrule
-Restart & 72 & 71 & 9.8k & 10.9k & 0\%\\
-Suffix & 72 & 68 & 9.5k & 10.3k & 25\%\\
-Claim rerun & 72 & 66 & 8.2k & 8.9k & 100\%\\
-Online & 72 & 63 & 9.4k & 10.8k & 100\%\\
-Atomix-style & 72 & 67 & 8.3k & 8.9k & 100\%\\\bottomrule
+\begin{tabular}{@{}lrrrrrrrr@{}}\toprule
+& \multicolumn{4}{c}{DeepSeek Flash} & \multicolumn{4}{c}{Muse Glimmer}\\
+\cmidrule(lr){2-5}\cmidrule(l){6-9}
+Policy & Safe & Kept & Tokens/run & Sec/run & Safe & Kept & Tokens/run & Sec/run\\\midrule
+Restart & 122 & 7.2\% & 10,237 & 51.7 & 129 & 10.0\% & 7,251 & 21.8\\
+Suffix & 137 & 61.6\% & 10,327 & 55.1 & 141 & 60.5\% & 6,436 & 18.7\\
+Claim rerun & 139 & 91.8\% & 7,931 & 44.8 & 141 & 94.6\% & 5,773 & 19.1\\
+Online & 137 & 93.5\% & 10,844 & 61.8 & 138 & 93.8\% & 6,751 & 20.5\\
+Atomix-style & 139 & 93.4\% & 7,301 & 40.5 & 141 & 93.3\% & 5,782 & 17.9\\
+\bottomrule\end{tabular}
+\caption{Safe completions among 156 scheduled fault runs per model and policy (30 coding, 72 WorkBench, 12 branching, 42 UndoBench). Kept is the share of independent work preserved, averaged equally across workloads. Tokens and seconds are whole-run means including task failures.}
+\label{tab:across}
+\end{table*}
+
+\subsection{Q3: Recovery across workloads}
+We adapted three existing benchmarks and wrote two branching workflows to compare five recovery policies. Table~\ref{tab:across} reports three seeds for each model. Each workload has a clean control and a task-specific check for success.
+
+\textbf{Coding (MBPP).} We selected ten of the 50 Python tasks prepared from sanitized MBPP~\cite{mbpp}. Agents write a function and revise it using one visible test. We replace the second implementation with a function that returns \texttt{None}. To pass, the final code must satisfy the hidden tests.
+
+\textbf{Workplace tasks (WorkBench).} Twelve tasks from four templates combine lookups with actions such as sending an email or creating a calendar event~\cite{workbench}. We corrupt the lookup that determines which action to take. The checker flags it during the decision or just before dispatch. WorkBench checks the completed task and the effects of the dispatched calls.
+
+\textbf{Incident response and order fulfillment.} We wrote two workflows with parallel lookups. In one, agents inspect logs, metrics, and deployments to page the on-call team. A fault changes the service name or commit ID. In the other, agents check inventory, discounts, and shipping to issue a receipt. A fault changes the discount or shipping price. An incorrect price changes the total while leaving the carrier valid. We check the page or receipt against the simulated records, including its recipient.
+
+\textbf{State-changing operations (UndoBench).} We use all 14 development tasks across eight domains~\cite{undobench}. In 13 tasks, an operation succeeds but its acknowledgment is lost. In one, a payment reversal is interrupted. Retrying a committed operation can repeat its effect, so we check both the sandbox state and the history of tool calls.
+
+\textbf{Overlapping faults (ParaRecover).} We also replay six held-out plans with two faults whose downstream stages are disjoint, overlap, or nest~\cite{para}. Three schedules vary when the second fault arrives. We check whether the workflow finishes safely. Recorded tool results and simulated costs let us vary fault timing independently of model behavior.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=0.155cm,y=0.57cm,font=\small]
+\definecolor{deepdot}{HTML}{285E80}
+\definecolor{musedot}{HTML}{995222}
+\foreach \x in {0,10,20,30}{
+  \draw[black!18] (\x,-0.48) -- (\x,3.47);
+  \node[below,inner sep=2pt] at (\x,-0.48) {\x};
+}
+\foreach \y/\name in {3/Coding,2/WorkBench,1/Branching,0/UndoBench}
+  \node[anchor=east,inner sep=3pt] at (-1,\y) {\name};
+\foreach \y/\x/\n in {3/3.33/+3.3,2/4.17/+4.2,1/0/0,0/30.95/+31.0}{
+  \fill[deepdot] (\x,\y+0.17) circle[radius=2.1pt];
+  \node[anchor=west,inner xsep=4pt,font=\footnotesize] at (\x,\y+0.17) {\n};
+}
+\foreach \y/\x/\n in {3/0/0,2/0/0,1/0/0,0/28.57/+28.6}{
+  \node[diamond,draw=musedot,fill=white,line width=.8pt,minimum size=4.5pt,inner sep=0pt] at (\x,\y-0.17) {};
+  \node[anchor=west,inner xsep=4pt,font=\footnotesize] at (\x,\y-0.17) {\n};
+}
+\fill[deepdot] (-3.0,4.18) circle[radius=2.1pt];
+\node[anchor=west] at (-2.1,4.18) {DeepSeek Flash};
+\node[diamond,draw=musedot,fill=white,line width=.8pt,minimum size=4.5pt,inner sep=0pt] at (18.7,4.18) {};
+\node[anchor=west] at (19.5,4.18) {Muse Glimmer};
+\node at (14,-1.49) {Difference in safe completion (percentage points)};
+\end{tikzpicture}
+\caption{Claim rerun compared with restart on the same fault schedules. On UndoBench, claim rerun finished 13 more runs safely on DeepSeek and 12 more on Muse, out of 42 per model and policy. Table~\ref{tab:across} gives all workload sizes.}
+\label{fig:workload-gain}
+\end{figure}
+
+\textbf{DeepSeek results.} Claim rerun and Atomix-style improved safe completion over restart at every seed. Most of that gain came from UndoBench, which accounted for 13 of the 17 extra safe completions for each policy (Table~\ref{tab:across}). Figure~\ref{fig:workload-gain} breaks down the difference for claim rerun on both models. In the separate ParaRecover simulation, every policy finished every scheduled case safely.
+
+On coding tasks, online repair passed every case and used 30\% fewer tokens than restart, yet took longer. On WorkBench, claim rerun completed more tasks than restart and used fewer tokens. When online repair's first correction failed, rerunning the original producer also worked better than spending the same budget on another correction. On the branching workflows, all policies finished safely. The difference was how much independent work they repeated: claim rerun and online preserved every independent stage.
+
+On UndoBench, the model receives the targeted operation, its last receipt, and before/current state summaries. The scorer checks the native sandbox and committed tool calls. Clean controls passed in 204/210 runs; faults fired in 203/210 scheduled runs. On this workload, restart repeated an external action in 13/42 fault runs, compared with 3/42 for claim rerun. All five policies failed on the split payout at every seed: the first payout committed, its acknowledgment was lost, and the state summary omitted payout history. Each policy issued a duplicate payment. A dependency graph tells us which result needs repair, but this case also requires evidence from the payment service.
+
+\textbf{Muse results.} Suffix, claim rerun, and Atomix-style tied for the most safe completions. Among those three, claim rerun used the fewest tokens and Atomix-style had the shortest mean run time. We repeated API-interrupted trials with their original seeds and policies. Request pacing contributes to the elapsed times.
+
+\subsection{Q4: When does recovery come too late?}
+In the travel workflow, recovery starts after execution finishes. Table~\ref{tab:email} first measures how often the executor has already sent a wrong itinerary. With the gate off, this happened in 36\% of DeepSeek runs (95\% CI 27--46\%) and 44\% of Muse runs (34--54\%).
+
+\begin{table}[ht]
+\centering\small
+\begin{tabular}{@{}lrr@{}}\toprule
+Setting & DeepSeek & Muse\\\midrule
+\multicolumn{3}{@{}l}{\emph{Fault before email: wrong email sent}}\\
+Gate off & 37/103 & 43/98\\
+G1: injector flags & 0/103 & 0/98\\
+G2: consistency checks & 22/103 & 32/98\\\addlinespace
+\multicolumn{3}{@{}l}{\emph{Email before file fault: gate off}}\\
+Wrong email before recovery & 0/50 & 0/47\\
+Duplicate email after restart & 50/50 & 45/47\\\bottomrule
 \end{tabular}
-\caption{WorkBench fault runs (both detection timings) on DeepSeek (DS) and Muse. No policy produced a forbidden or duplicate effect in any of the 1,080 runs.}
-\label{tab:workbench}
+\caption{Travel runs with the indicated email outcome, among runs where the scheduled fault fired.}
+\label{tab:email}
 \end{table}
 
-Table~\ref{tab:workbench} confirms the mechanism-suite picture with real models. Across all 1,080 runs, 1,043 (97\%) were safe completions and none had a forbidden or duplicate effect. DeepSeek completed every fault run under every policy. Muse's 37 incomplete runs came from model errors that also appear in clean runs, such as exhausting its step budget or proposing corrections the checker rejected; online recovery had the most (9 of 72). Selective policies preserved all independent work, at 16--18\% fewer tokens than restart for claim rerun and Atomix-style. Online's token cost was close to restart's because these tasks are short: there is little independent work to save.
-
-A coding pilot derived from AsynCodeBench~\cite{asyn} was stopped when the API budget ran out after one of four libraries. On the completed library, DeepSeek reached 41 safe completions in 45 runs with no forbidden merges; we do not draw policy conclusions from it.
-
-\textbf{Comparison across workloads.} We applied five policies to ten MBPP tasks, twelve WorkBench tasks, two branching workflows (incident response and order fulfillment), all fourteen UndoBench development tasks, and six held-out ParaRecover plans. Each condition ran at three seeds. DeepSeek Flash made the model decisions on the first four workloads. ParaRecover used recorded tool results and deterministic substitutes to exercise overlapping faults. Table~\ref{tab:across} counts all scheduled fault cases, including those that stopped before injection. The earlier two-model WorkBench pilot in Table~\ref{tab:workbench} and this new batch are separate executions. We have not established why the DeepSeek completion counts differ.
-
-\begin{table}[t]
-\centering\small
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}lrrrrr@{}}\toprule
-& Code & Work & Branch & Undo & Para\\
-Trials per policy & 30 & 72 & 12 & 42 & 54\\\midrule
-Restart &27&59&12&24&54\\
-Suffix &29&60&12&36&54\\
-Claim rerun &28&62&12&37&54\\
-Online &30&59&12&36&54\\
-Atomix-style &29&61&12&37&54\\\bottomrule
-\end{tabular}
-\caption{Safe completions across three seeds. Columns cover MBPP coding, WorkBench, the two branching workflows, UndoBench dev, and ParaRecover trace replay. Clean controls and whole-run costs are in the artifact.}\label{tab:across}
-\end{table}
-
-Online passed all 30 coding cases and used 30\% fewer tokens than restart. On WorkBench, claim rerun passed 62/72 at 14,873 tokens per run, while online and restart both passed 59/72 at 20,733 and 18,839 tokens. With the same two-round budget, replacing online's producer fallback with a second correction attempt reduced completions to 53/72. On the branching workflows all policies finished. Claim rerun and online retained all 48 independent stage instances, compared with nine for restart.
-
-On UndoBench, the model receives the targeted operation, its last receipt, and before/current state summaries. The scorer checks the native sandbox and committed tool calls. Clean controls passed in 204/210 runs; faults fired in 203/210 scheduled runs. Restart duplicated an effect in 13 fault runs, compared with three for claim rerun. All five policies failed on the split payout at every seed: the first payout committed, its acknowledgment was lost, and the state summary omitted payout history. Each policy issued a duplicate payment. A dependency graph tells us which result needs repair, but this case also requires evidence from the payment service.
-
-\subsection{Q4: harm before recovery}
-Recovery starts after a fault is detected. On the booking task with an email at the end, we counted effects that were already irreversible at that point. In runs where the fault fired, a wrong email had already been sent in 37/103 runs on DeepSeek (36\%; 95\% CI 27--46\%) and 43/98 on Muse (44\%; 34--54\%). This harm is identical for every recovery policy because it predates all of them. A pre-effect check that reads the injector's fault flags stops all of these emails, which is an upper bound for any detector; a deployable check using only search results, bookings, and sent mail stops 41\% (DeepSeek) and 26\% (Muse) of them. Moving the email before the faulty step removes the problem entirely (0/50 and 0/47), while restart then re-sends it in 95/97 runs. This is why the Phase~2 monitor gates effects during the run instead of recovering afterward.
+Both gates check bookings and emails before dispatch. G1 reads the injector's flags and gives an upper bound on prevention. G2 checks search results, active bookings, and sent mail. In the timing control, the traveler receives the correct email before a fault changes the itinerary file. Restart sends that correct email again in 95 of 97 runs.
 
 \section{Related Work}
-\textbf{Failure analysis.} MAST organizes multi-agent failures into a taxonomy of design, coordination, and verification errors~\cite{mast}. Who\&When attributes failed runs to an agent and step~\cite{whowhen}, and Xie et al.\ model how errors cascade along collaboration dependencies~\cite{cascades}. These works diagnose; we take the diagnosis as given and study repair.
+MAST classifies failures in agent design, coordination, and verification~\cite{mast}. Who\&When asks which agent and step caused a failure~\cite{whowhen}, and Xie et al.\ trace how errors spread through a team~\cite{cascades}. Our recovery experiments begin once a particular result has been flagged. The remaining question is which consumers of that result need to run again.
 
-\textbf{Recovery and rollback.} Sagas pair each committed step with a compensating action~\cite{sagas}; our effect classes and compensation follow this idea, and our gate addresses effects that have no inverse. UndoBench separates task competence from recovery after failure~\cite{undobench}. Closest to our replay design, Wang et al.\ repair faulty agent memories by tracing dependent actions and keeping independently supported results~\cite{wang2026}; our support policy implements a limited version of their rule. Our ``-style'' baselines adapt mechanisms from transactional agent runtimes and multi-agent coding managers~\cite{atomix,policyimpl,asyn}; their failures in our harness are failures of our adaptation, not of the published systems.
+Lineage-based recovery in distributed data processing reconstructs lost partitions from their dependencies~\cite{rdd}. In an agent workflow, repeating a model call can produce a different answer or trigger a second external action. Wang et al.\ trace dependencies from faulty agent memories and retain outputs that have independent support~\cite{wang2026}. Our Phase~1 support policy adapts that principle to intermediate results passed between agents. Sagas use compensating actions to repair partially completed transactions~\cite{sagas}. A booking can be cancelled this way, while a delivered email remains visible to its recipient. That distinction motivates our check before dispatch. Our Atomix-style and STORM-style policies adapt selected mechanisms to a common runtime so that they face the same faults~\cite{atomix,storm,policyimpl}.
 
-\textbf{Benchmarks.} We draw tasks from MBPP~\cite{mbpp}, WorkBench~\cite{workbench}, and ParaRecover~\cite{para}, and peer-message attacks from A2ASecBench~\cite{a2a}. Every benchmark-derived condition is our adaptation and is not an official score.
+The benchmarks supply different evidence of correctness. MBPP supplies tests for final code~\cite{mbpp}, WorkBench checks workplace actions~\cite{workbench}, and UndoBench checks state after an operation fails~\cite{undobench}. ParaRecover supplies plans for studying overlapping failures~\cite{para}. We added multi-agent workflows and fault schedules to compare replay policies. We also wrote a loader for A2ASecBench peer-message attacks~\cite{a2a}, but no result here comes from it.
 
 \section{Experience and Lessons}
-\textbf{A metric that no method could pass.} Our first mock experiment reported 0\% recovery success for every policy on 9 of 10 faults. The side-effect metric counted every email in the outbox, including emails sent by the faulty run before recovery started. Emails cannot be unsent, so no policy could pass, and restart failed even when it fixed the world because it sent the correct email a second time. We split the metric: task correctness became the headline, irreversible and unauthorized effects became separate columns, and recovery integrity counts only effects introduced by recovery. This made policies comparable, at the cost of hiding harm the user still experiences, which Q4 later measured directly.
+Our first mock evaluation reported zero recovery successes for every policy on nine of ten faults. Inspecting the outbox explained why. An incorrect email sent before recovery counted against every policy, even one that later fixed the itinerary. We began recording effects at the start of recovery so we could distinguish a wrong email already in the outbox from a duplicate sent during replay. That change led to the timing control in Q4.
 
-\textbf{What did not work.} The fault-note monitor added tokens without improving correctness, and sometimes made regenerated outputs worse. The support rule kept too little on coding tasks and failed cases that needed broader repair. Our Phase~1 plan of 1,800 paired trials on a local Qwen model was too slow for a laptop and was replaced by the deterministic suite and hosted-model pilots. The coding pilot exhausted its \$50 API budget after one of four libraries; reasoning models with long outputs used far more tokens than our estimates.
+Adding a fault description to the agents' prompts cost tokens and sometimes made a previously correct output worse. The stale-report cases exposed a different problem. A tester could identify the error on replay, but the replay policy gave the coder no second turn. These traces helped us distinguish two decisions about which agent should run again, and what evidence it needs to make a repair.
 
-\textbf{What worked.} Deterministic agents let us test every mechanism and ablation in seconds before spending model budget. Frozen manifests, pinned code revisions, and append-only rows made every reported number traceable to the code that produced it, which mattered when a later checker change would otherwise have silently changed historical scores. Expressing policies as switches over one runtime made the ablations in Figure~\ref{fig:ablation} a configuration change rather than new code.
-
-\textbf{Process.} Reviewing each other's pull requests caught real problems, including the metric above and a benchmark adapter that merged duplicate actions. Late in the quarter, several large pull requests accumulated faster than we could review them, and we merged results into the report only after re-running what we could reproduce locally.
+Local Qwen inference was too slow for the planned sweep on a laptop. Deterministic agents let us compare gate and invalidation settings on identical executions. Hosted models supplied token counts and elapsed time. API costs limited our AsynCodeBench pilot to one library~\cite{asyn}.
 
 \section{Limitations and Conclusion}
-Fault locations are supplied or found by checkers we wrote, so our results bound recovery, not detection. The mechanism suite uses deterministic agents with simulated time and tokens. The WorkBench pilot uses two models from one provider, 12 tasks, and three seeds, and the coding pilot is incomplete. The ``-style'' baselines are adaptations. The monitor's lock does not make external writes serializable.
+Fault locations are supplied or flagged by task-specific checks. The mechanism suite and ParaRecover simulate time and tokens. The live comparison uses three seeds per condition, and its success counts include runs that ended before injection. Only Q1 pairs each rerun with a faulty execution that continued without recovery. The WorkBench executor in the three-seed comparison dispatched at most one call per tool, limiting which duplicate effects it could expose.
 
-Within those limits, our results separate three concerns that recovery designs often combine. Dependency tracking decides how much work recovery saves. A gate on external effects decides whether recovery is safe. Neither undoes harm that happened before recovery started, so the most effective change is to keep irreversible effects behind verified support in the first place.
+Across both models, rerunning the producer of a faulty result and the stages that read it completed more tasks safely than restarting the workflow. The shipping and payout cases show when that rule is enough. A corrected shipping price can reuse the carrier choice because the carrier was selected independently. A payment receipt presents a different question. Before retrying a payout, the agent needs evidence from the payment service about whether money has already moved.
 
-The \href{https://github.com/UtkarshRjn/MAS-selective-recovery/tree/ba91e26/artifacts/three-seed}{three-seed artifact} includes all 1,818 scheduled trials, including clean controls and the WorkBench fallback comparison. \textbf{Artifacts.} Code, run commands, and saved rows: \url{https://github.com/UtkarshRjn/MAS-selective-recovery}. Mechanism-suite rows and the script that rebuilds Table~\ref{tab:mech} and Figure~\ref{fig:ablation} are in \texttt{artifacts/phase2/mechanism}.
+\textbf{Artifacts.} The \href{https://github.com/UtkarshRjn/MAS-selective-recovery}{repository} provides the code and instructions. The \href{https://github.com/UtkarshRjn/MAS-selective-recovery/tree/ba91e26/artifacts/three-seed}{three-seed artifact} contains all 1,818 scheduled trials, including controls and the fallback comparison.
 
+\clearpage
 \begin{thebibliography}{99}
 \setlength{\itemsep}{0pt}\small
 \bibitem{mast} M. Cemri, M. Z. Pan, S. Yang, et al. Why Do Multi-Agent LLM Systems Fail? \emph{NeurIPS Datasets and Benchmarks Track}, 2025. arXiv:2503.13657.
 \bibitem{whowhen} S. Zhang, M. Yin, J. Zhang, et al. Which Agent Causes Task Failures and When? On Automated Failure Attribution of LLM Multi-Agent Systems. \emph{ICML}, 2025. arXiv:2505.00212.
-\bibitem{cascades} Y. Xie et al. Modeling and Mitigating Error Cascades in LLM-Based Multi-Agent Systems. arXiv:2603.04474, 2026.
-\bibitem{undobench} T. Sah et al. UndoBench: Separating Task Competence from Recovery Capability in Tool-Using AI Agents. arXiv:2610.05622, 2026.
+\bibitem{cascades} Y. Xie, C. Zhu, X. Zhang, et al. From Spark to Fire: Modeling and Mitigating Error Cascades in LLM-Based Multi-Agent Collaboration. arXiv:2603.04474, 2026.
+\bibitem{undobench} D. Sah, T. Sah, H. Jain, and T. Sah. UndoBench: Separating Task Competence from Recovery Capability in Tool-Using AI Agents. arXiv:2610.05622, 2026.
 \bibitem{sagas} H. Garcia-Molina and K. Salem. Sagas. \emph{ACM SIGMOD}, 1987.
 \bibitem{wang2026} Y. Wang, C. Yu, J. Zhang, et al. From Faulty Memories to Corrected Actions: Dependency-Guided Rollback Repair for Memory-Augmented Agents. arXiv:2608.10502, 2026.
 \bibitem{mbpp} J. Austin, A. Odena, M. Nye, et al. Program Synthesis with Large Language Models. arXiv:2108.07732, 2021.
-\bibitem{workbench} O. Styles, S. Miller, P. Cerda-Mardini, et al. WorkBench: A Benchmark Dataset for Agents in a Realistic Workplace Setting. arXiv:2405.00823, 2024.
-\bibitem{atomix} \href{https://arxiv.org/abs/2602.14849}{Atomix: Timely, Transactional Tool Use for Reliable Agentic Workflows}. arXiv:2602.14849, 2026.
+\bibitem{workbench} O. Styles, S. Miller, P. Cerda-Mardini, et al. WorkBench: a Benchmark Dataset for Agents in a Realistic Workplace Setting. \emph{COLM}, 2024. arXiv:2405.00823.
+\bibitem{atomix} B. Mohammadi, N. Potamitis, L. Klein, A. Arora, and L. Bindschaedler. \href{https://arxiv.org/abs/2602.14849}{Atomix: Timely, Transactional Tool Use for Reliable Agentic Workflows}. arXiv:2602.14849, 2026.
 \bibitem{asyn} K. Zhang et al. AsynCodeBench: Benchmarking Collaboration of Asynchronous Multi-Agent Systems in Software Engineering. arXiv:2609.32662, 2026.
-\bibitem{para} \href{https://github.com/gbw206/ParaRecover}{ParaRecover}. Benchmark and recorded rollouts.
-\bibitem{a2a} SaFo Lab. \href{https://safo-lab.github.io/A2ASecBench/}{A2ASecBench}. Benchmark project.
+\bibitem{para} B. Guan, Z. Yin, and Y. Shen. ParaRecover: A Process-Level Benchmark for Error Localization and Recovery in Parallel Tool-Use Agents. \emph{EMNLP}, 2026.
+\bibitem{a2a} T. Li, C. Chu, Y. Zheng, et al. A2ASecBench: A Protocol-Aware Security Benchmark for Agent-to-Agent Multi-Agent Systems. \emph{ICLR}, 2026.
+\bibitem{storm} M. Liu, T. Chen, Z. Xu, X. Jiang, and Y. Dong. \href{https://arxiv.org/abs/2605.20563}{Multi-agent Collaboration with State Management}. arXiv:2605.20563, 2026.
+\bibitem{rdd} M. Zaharia, M. Chowdhury, T. Das, et al. \href{https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia}{Resilient Distributed Datasets: A Fault-Tolerant Abstraction for In-Memory Cluster Computing}. NSDI, 2012.
 \bibitem{policyimpl} Project artifact. \href{https://github.com/UtkarshRjn/MAS-selective-recovery/blob/6eb816f7e8ad0136c3cf14260c6a384c43c1cfcc/evals/monitor-evaluation.md}{Monitor configurations and baseline adaptations}.
+\bibitem{gptoss} OpenAI. \href{https://cdn.openai.com/pdf/419b6906-9da6-406c-a19d-1bb078ac7637/oai_gpt-oss_model_card.pdf}{gpt-oss-120b and gpt-oss-20b Model Card}.
+\bibitem{muse} Meta Models. \href{https://huggingface.co/meta-models/Muse-Glimmer-30B}{Muse-Glimmer-30B model card}.
+\bibitem{deepseek} DeepSeek. \href{https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017}{DeepSeek-V4.1-Flash-1017 model card}.
+\bibitem{qwen} Qwen Team. \href{https://huggingface.co/Qwen/Qwen2.5-7B-Instruct}{Qwen2.5-7B-Instruct model card}.
 \end{thebibliography}
 
 \end{document}

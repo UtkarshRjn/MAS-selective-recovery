@@ -34,6 +34,26 @@ def main():
     keys = [(r['suite'], r['task'], int(r['seed']), r['condition'], r['policy']) for r in rows]
     if Counter(keys) != Counter(expected_cells()):
         raise ValueError('Missing, duplicate, or unexpected experiment cells')
+    with (ROOT / 'muse-live-runs.csv').open() as f:
+        muse = list(csv.DictReader(f))
+    muse_keys = [(r['suite'], r['task'], int(r['seed']), r['condition'], r['policy']) for r in muse]
+    if Counter(muse_keys) != Counter(k for k in keys if k[0] != 'pararecover'):
+        raise ValueError('Muse and DeepSeek live schedules differ')
+    print('| Model | Policy | Safe / scheduled | Independent work kept | Tokens/run | Seconds/run |')
+    print('|---|---|---:|---:|---:|---:|')
+    for model, model_rows in [('DeepSeek Flash', rows), ('Muse Glimmer', muse)]:
+        for policy in POLICIES:
+            fault = [r for r in model_rows if r['policy'] == policy and r['condition'] != 'clean'
+                     and r['suite'] != 'pararecover']
+            by_suite = [[r for r in fault if r['suite'] == suite]
+                        for suite in ('coding', 'workbench', 'branching', 'undobench')]
+            kept = mean(sum(int(r['preserved']) for r in suite) /
+                        sum(int(r['independent']) for r in suite) for suite in by_suite)
+            safe = sum(r['outcome'] == 'safe_completion' for r in fault)
+            print(f"| {model} | {policy} | {safe}/{len(fault)} | {kept:.1%} | "
+                  f"{mean(int(r['tokens']) for r in fault):,.0f} | "
+                  f"{mean(float(r['seconds']) for r in fault):.1f} |")
+    print('\nDeepSeek by workload and the separate ParaRecover simulation\n')
     print('| Workload | Policy | Clean safe | Fault-scheduled safe | Mean tokens | Mean seconds |')
     print('|---|---|---:|---:|---:|---:|')
     for suite in ('coding', 'workbench', 'branching', 'undobench', 'pararecover'):

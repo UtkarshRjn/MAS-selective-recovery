@@ -1,6 +1,6 @@
 # Reproduce the three-seed evaluation
 
-The measurement scripts use the monitor and branching code at the commits used for these runs. The results can be inspected on main without either checkout. From the root of the results checkout, set up the pinned dependencies in a scratch directory:
+The measurement scripts use the monitor and branching code at the commits used for these runs. The saved results can be inspected directly from this repository. From the root of the results checkout, set up the pinned dependencies in a scratch directory:
 
 ```sh
 R="$PWD/artifacts/three-seed/runners"
@@ -25,7 +25,7 @@ cd "$M"
 POLICIES=restart,suffix,claim_rerun,online,atomix_style
 ```
 
-Set `MODEL_BASE_URL` to the OpenAI-compatible endpoint ending in `/v1` that serves `deepseek-v4-flash`. Export its key as `MODEL_API_KEY`. For a matched run on another model, set `MODEL_ID` to its identifier for coding, branching and UndoBench, and use that identifier and endpoint in the WorkBench freeze command. ParaRecover uses the same simulator for either model. Coding also requires a running Docker daemon and the pinned Python image. Each live command writes to a fresh output file or directory.
+Set `MODEL_BASE_URL` to the OpenAI-compatible endpoint ending in `/v1` that serves `deepseek-v4-flash`. Export its key as `MODEL_API_KEY`. For Muse, use `MODEL_ID=api-muse-glimmer-30b` and export it for coding, branching and UndoBench. In the WorkBench freeze command, replace the model argument with `"muse=$MODEL_ID@$MODEL_BASE_URL"`. ParaRecover uses the same simulator for either model. Coding also requires a running Docker daemon and the pinned Python image. Each live command writes to a fresh output file or directory.
 
 ```sh
 docker pull python@sha256:db20d8506e2f15b6db39b40b6015ca46bae855dec6dd326d462cfe79ae972893

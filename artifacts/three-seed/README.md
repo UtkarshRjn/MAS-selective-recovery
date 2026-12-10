@@ -4,7 +4,17 @@ A shipping lookup returns two facts, the carrier and its price. If the price is 
 
 [Research report (PDF)](../../docs/recovery-study/report.pdf) · [Benchmark coverage and relationship to earlier studies](coverage.md)
 
-## Results across workloads
+## Final live-model comparison
+
+The final report compares DeepSeek Flash and Muse Glimmer on the same four live workloads. Each policy has 156 scheduled fault runs across three seeds. The files include clean controls, unsuccessful trials, and the separate WorkBench fallback experiment. The DeepSeek file also includes the ParaRecover simulation. [DeepSeek and simulation rows](runs.csv) · [Muse rows](muse-live-runs.csv)
+
+Run `python3 artifacts/three-seed/summarize.py` from the repository root to validate both schedules and print the pooled report table. Tokens and elapsed time include the original attempt and recovery. The kept-work column averages the four workload-level preservation rates equally.
+
+Muse rows include same-seed replacements for confirmed API interruptions. Original WorkBench deadline outcomes remain in the primary table because their cause was unrecorded. The retry audit records HTTP status codes, and the sensitivity file pairs those deadline outcomes with rerun outcomes. [Retry audit](evidence/muse-request-status.jsonl) · [WorkBench deadline outcomes](evidence/muse-workbench-timeouts.json)
+
+Each live model also has a compressed JSONL execution log with 1,458 entries matched to the CSV by workload, task, seed, condition, policy, outcome, tokens and elapsed time. Each entry contains the available attempt and event counts. Coding, branching and UndoBench records also include event sequences when recorded. UndoBench records include the tool wire history. WorkBench stores aggregate events. Read the files with Python's `gzip.open` or `gzip -dc`. [DeepSeek execution logs](evidence/deepseek-execution-logs.jsonl.gz) · [Muse execution logs](evidence/muse-execution-logs.jsonl.gz)
+
+## DeepSeek results and ParaRecover simulation
 
 ![Safe completions and token cost relative to restart for five policies across all five workloads](recovery-cost.png)
 
