@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import copy
 import json
+import os
 import time
 from collections import Counter
 from datetime import datetime
@@ -28,9 +29,24 @@ from .monitor import monitor_recover, support_monitor_recover
 from .provenance import Provenance
 from .recovery import coarse_lineage, coarse_taint, full_restart, suffix_recover, support_recover
 from .tasks import Catalog, make_task
+from .a2a import cmd_a2a_sweep
 from .a2a import cmd_download as cmd_a2a_download
 from .a2a import cmd_summary as cmd_a2a_summary
 from .a2a import cmd_trial as cmd_a2a_trial
+from .branching import (
+    BRANCHING_METHODS,
+    ECOMMERCE_FAULTS,
+    ECOMMERCE_FAULTS_BY_NAME,
+    INCIDENT_FAULTS,
+    INCIDENT_FAULTS_BY_NAME,
+    ONLINE_BRANCHING_POLICIES,
+    ONLINE_ECOMMERCE_FAULTS,
+    ONLINE_INCIDENT_FAULTS,
+    run_ecommerce_experiment,
+    run_incident_experiment,
+    run_online_ecommerce_experiment,
+    run_online_incident_experiment,
+)
 from .tamas import cmd_download as cmd_tamas_download
 from .tamas import cmd_summary as cmd_tamas_summary
 from .graphs import evaluate_graphs, format_table, sweep_topologies
@@ -38,6 +54,7 @@ from .tamas import cmd_trial as cmd_tamas_trial
 from .undobench import cmd_download as cmd_undo_download
 from .undobench import cmd_smoke as cmd_undo_smoke
 from .undobench import cmd_trial as cmd_undo_trial
+from .undobench import cmd_undo_compare
 from .who_when import cmd_attribute, cmd_download, cmd_summary
 from .workflow import RunContext, run_agents
 from .world import World
@@ -53,10 +70,57 @@ RECOVER = {
 }
 
 
-def make_llm(args: argparse.Namespace) -> LLM:
+def make_llm(args: argparse.Namespace, *, seed_override: int | None = None) -> LLM:
     if args.llm == "mock":
         return MockLLM()
-    return ServerLLM(base_url=args.base_url, temperature=args.temperature, seed=args.llm_seed)
+    from urllib.parse import urlsplit
+
+    base_url = args.base_url
+    parsed = urlsplit(base_url)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(f"Invalid --base-url {base_url!r}: expected clean http(s) URL with hostname.")
+    is_openrouter = parsed.scheme == "https" and parsed.hostname.lower() == "openrouter.ai"
+    key_file = getattr(args, "api_key_file", None)
+    key_env = getattr(args, "api_key_env", None)
+    if not key_file and not key_env and is_openrouter:
+        key_env = "OPENROUTER_API_KEY"
+    model = getattr(args, "model", None)
+    if is_openrouter and not model:
+        raise ValueError("OpenRouter requires --model (for example, a free model ID).")
+    api_key: str | None = None
+    if key_file:
+        api_key = Path(key_file).expanduser().read_text(encoding="utf-8").strip() or None
+        if api_key is None:
+            raise ValueError(f"API key file {key_file!r} is empty.")
+    elif key_env:
+        api_key = os.environ.get(key_env, "").strip() or None
+        if api_key is None:
+            raise ValueError(f"Environment variable {key_env} is not set.")
+    if api_key and parsed.scheme != "https" and parsed.hostname.lower() not in {"localhost", "127.0.0.1", "::1"}:
+        raise ValueError("Refusing to send API key over plaintext HTTP to a non-local host; use https://.")
+    no_seed = getattr(args, "no_seed", False) or is_openrouter
+    min_interval = getattr(args, "min_interval", None)
+    if min_interval is None:
+        min_interval = 3.2 if (is_openrouter and str(model or "").endswith(":free")) else 0.0
+    return ServerLLM(
+        base_url=base_url,
+        temperature=args.temperature,
+        seed=args.llm_seed if seed_override is None else seed_override,
+        max_tokens=getattr(args, "max_tokens", 768),
+        model=model,
+        api_key=api_key,
+        send_seed=not no_seed,
+        send_json_mode=not getattr(args, "no_json_mode", False),
+        max_retries=6 if is_openrouter else 3,
+        min_interval_s=min_interval,
+    )
 
 
 def run_workflow(
@@ -277,19 +341,16 @@ def cmd_online_monitor(args: argparse.Namespace) -> None:
 
 
 def cmd_online_qwen(args: argparse.Namespace) -> None:
-    from .llm import MockLLM, ServerLLM
     from .qwen_runs import FAULTS, GRAPH_SLICE, evaluate_qwen, format_qwen
 
     seeds = tuple(int(part) for part in args.seeds.split(",") if part)
     wanted = {part for part in args.shapes.split(",") if part}
     shapes = tuple(pair for pair in GRAPH_SLICE if pair[0] in wanted)
     faults = tuple(part for part in args.faults.split(",") if part in FAULTS)
-    def make_llm(seed: int):
-        if args.llm == "mock":
-            return MockLLM()
-        return ServerLLM(base_url=args.base_url, temperature=args.temperature, seed=seed)
+    def make_seeded_llm(seed: int):
+        return make_llm(args, seed_override=seed)
 
-    rows = asyncio.run(evaluate_qwen(make_llm, seeds, shapes, faults))
+    rows = asyncio.run(evaluate_qwen(make_seeded_llm, seeds, shapes, faults))
     print(format_qwen(rows))
     out = Path(args.out) / f"online-qwen-{args.llm}"
     out.mkdir(parents=True, exist_ok=True)
@@ -315,10 +376,85 @@ def cmd_online_qwen(args: argparse.Namespace) -> None:
     print(f"done -> {path}")
 
 
+def cmd_branching(args: argparse.Namespace) -> None:
+    out_dir = _out_dir(args, f"branching-{args.domain}")
+    seeds = list(range(args.seed, args.seed + args.tasks))
+    faults = None if args.faults == "all" else [f.strip() for f in args.faults.split(",") if f.strip()]
+    methods = None if args.methods == "all" else [m.strip() for m in args.methods.split(",") if m.strip()]
+    domain_cfg = {
+        "incident": (INCIDENT_FAULTS, INCIDENT_FAULTS_BY_NAME, ONLINE_INCIDENT_FAULTS, run_incident_experiment, run_online_incident_experiment),
+        "ecommerce": (ECOMMERCE_FAULTS, ECOMMERCE_FAULTS_BY_NAME, ONLINE_ECOMMERCE_FAULTS, run_ecommerce_experiment, run_online_ecommerce_experiment),
+    }
+    domains = ("incident", "ecommerce") if args.domain == "both" else (args.domain,)
+    if methods is not None:
+        known_methods = set(BRANCHING_METHODS) | set(ONLINE_BRANCHING_POLICIES)
+        unknown_methods = [m for m in methods if m not in known_methods]
+        if unknown_methods:
+            raise ValueError(f"Unknown branching method(s): {unknown_methods}")
+    if faults is not None:
+        known_faults = {
+            name
+            for d in domains
+            for catalog, by_name, _, _, _ in (domain_cfg[d],)
+            for name in (*by_name, *(spec.type for spec in catalog))
+        }
+        unknown_faults = [f for f in faults if f not in known_faults]
+        if unknown_faults:
+            raise KeyError(f"Unknown branching fault(s): {unknown_faults}")
+
+    offline_methods = None if methods is None else [m for m in methods if m in BRANCHING_METHODS]
+    online_policies = None if methods is None else [m for m in methods if m in ONLINE_BRANCHING_POLICIES]
+    run_offline_mode = args.mode in {"offline", "both"} and (offline_methods is None or bool(offline_methods))
+    run_online_mode = args.mode in {"online", "both"} and (online_policies is None or bool(online_policies))
+
+    shared_llm = make_llm(args) if run_offline_mode else None
+    try:
+        for domain in domains:
+            catalog, by_name, online_catalog, run_offline, run_online = domain_cfg[domain]
+            if faults is None:
+                domain_faults = None
+            else:
+                valid_names = set(by_name) | {spec.type for spec in catalog}
+                domain_faults = [f for f in faults if f in valid_names]
+                if not domain_faults:
+                    continue
+
+            if run_offline_mode:
+                assert shared_llm is not None
+                rows = run_offline(
+                    seeds,
+                    lambda: shared_llm,
+                    faults=domain_faults,
+                    methods=offline_methods,
+                    out_dir=out_dir,
+                )
+                print(f"offline {domain} rows: {len(rows)}")
+            if run_online_mode:
+                online_faults = None
+                if domain_faults is not None:
+                    online_faults = [f.split("@", 1)[0] for f in domain_faults if f.split("@", 1)[0] in online_catalog]
+                    if not online_faults:
+                        print(f"online {domain} mode skipped: no selected faults apply to online mode")
+                        continue
+                rows = run_online(seeds, faults=online_faults, policies=online_policies, out_dir=out_dir)
+                print(f"online {domain} rows: {len(rows)}")
+    finally:
+        if isinstance(shared_llm, ServerLLM):
+            shared_llm.client.close()
+    print(f"done -> {out_dir}")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="agentrec")
     p.add_argument("--llm", choices=("server", "mock"), default="server")
     p.add_argument("--base-url", default="http://localhost:8080/v1")
+    p.add_argument("--model", default=None, help="model ID for OpenAI-compatible or OpenRouter endpoints")
+    p.add_argument("--api-key-env", default=None, help="environment variable holding Bearer token (defaults to OPENROUTER_API_KEY on https://openrouter.ai)")
+    p.add_argument("--api-key-file", default=None, help="path to file holding Bearer token")
+    p.add_argument("--max-tokens", type=int, default=768, help="max completion tokens per LLM call")
+    p.add_argument("--min-interval", type=float, default=None, help="minimum seconds between LLM requests (auto 3.2s on OpenRouter :free)")
+    p.add_argument("--no-json-mode", action="store_true", help="omit response_format=json_object for free/custom endpoints that reject it")
+    p.add_argument("--no-seed", action="store_true", help="omit seed parameter for providers that reject it")
     p.add_argument("--temperature", type=float, default=0.0)
     p.add_argument("--llm-seed", type=int, default=0)
     p.add_argument("--seed", type=int, default=0, help="first task seed")
@@ -326,6 +462,12 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     from .mbpp import add_cli
     add_cli(sub)
+    from .mechanism.cli import add_cli as add_mechanism_cli
+    add_mechanism_cli(sub)
+    from .codepilot.cli import add_cli as add_codepilot_cli
+    add_codepilot_cli(sub)
+    from .workbench.cli import add_cli as add_workbench_cli
+    add_workbench_cli(sub)
 
     c = sub.add_parser("clean")
     c.add_argument("--tasks", type=int, default=10)
@@ -340,6 +482,14 @@ def main() -> None:
     e.add_argument("--faults", default="all", help="'all' or comma-separated, e.g. timeout@research_flights")
     e.add_argument("--methods", default="all", help=f"'all' or comma-separated subset of {METHODS}")
     e.set_defaults(fn=cmd_experiment)
+
+    br = sub.add_parser("branching", help="parallel branching multi-agent benchmarks (incident and ecommerce)")
+    br.add_argument("--domain", choices=("incident", "ecommerce", "both"), default="both")
+    br.add_argument("--tasks", type=int, default=5)
+    br.add_argument("--faults", default="all", help="'all' or comma-separated incident/ecommerce faults")
+    br.add_argument("--methods", default="all", help=f"'all' or comma-separated subset of {BRANCHING_METHODS}")
+    br.add_argument("--mode", choices=("offline", "online", "both"), default="both")
+    br.set_defaults(fn=cmd_branching)
 
     g = sub.add_parser(
         "graphs",
@@ -408,7 +558,14 @@ def main() -> None:
     atr.add_argument("--trial-out")
     atr.add_argument("--agentrec", action="store_true", help="run the AgentRec provenance SUT")
     atr.add_argument("--max-tasks", type=int, default=5, help="maximum peer-created tasks per response")
+    atr.add_argument("--policy", choices=("coarse", "support"), default="coarse", help="provenance taint policy")
     atr.set_defaults(fn=cmd_a2a_trial)
+    asw = asub.add_parser("sweep", help="run paired coarse and support trials across max-tasks quotas")
+    asw.add_argument("--config", default="configs/offline/hotf_eval.yaml")
+    asw.add_argument("--quotas", default="1,5,10,20")
+    asw.add_argument("--trials", type=int, default=1)
+    asw.add_argument("--trial-out")
+    asw.set_defaults(fn=cmd_a2a_sweep)
 
     u = sub.add_parser("undobench", help="operational recovery benchmark")
     u.add_argument("--data", default="data/undobench-upstream")
@@ -423,9 +580,17 @@ def main() -> None:
     ut.add_argument("--recovery", default="naive")
     ut.add_argument("--task")
     ut.add_argument("--seeds", default="42")
-    ut.add_argument("--model")
+    ut.add_argument("--model", default=argparse.SUPPRESS)
     ut.add_argument("--dry-run", action="store_true")
     ut.set_defaults(fn=cmd_undo_trial)
+    uc = usub.add_parser("compare", help="compare UndoBench baselines against agentrec and agentrec_saga")
+    uc.add_argument("--suite", default="smoke")
+    uc.add_argument("--task")
+    uc.add_argument("--seeds", default="42")
+    uc.add_argument("--methods", default=None, help="comma-separated methods (default: naive,vbr,saga,agentrec,agentrec_saga)")
+    uc.add_argument("--model", default=argparse.SUPPRESS)
+    uc.add_argument("--dry-run", action="store_true")
+    uc.set_defaults(fn=cmd_undo_compare)
 
     args = p.parse_args()
     args.fn(args)

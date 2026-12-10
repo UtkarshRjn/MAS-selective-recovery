@@ -1,0 +1,1722 @@
+{
+  "code": {
+    "git_dirty": false,
+    "git_sha": "6eb816f7e8ad0136c3cf14260c6a384c43c1cfcc",
+    "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "python": "3.14.0"
+  },
+  "config_sha256": "efb28244761295b21faa177b71ac4b449a0da3aaf5552ff4c3908fd5863d27ea",
+  "created": "2026-12-06T06:19:38.569843+00:00",
+  "frozen": {
+    "cases": {
+      "PR_disjoint_1": {
+        "answer_claims": [
+          "out-1",
+          "out-2",
+          "out-3",
+          "out-4",
+          "out-5",
+          "answer"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 2.0,
+        "description": "ParaRecover Level-2 record 1619 (disjoint cones; wrong tool name, parameter name error, illegal parameter value)",
+        "eager_claims": [],
+        "family": "PR_disjoint_1",
+        "faults": [
+          {
+            "claim": "out-5",
+            "description": "node 5 (get_user_location): wrong tool name",
+            "fault_id": "first",
+            "persistence": "transient",
+            "task": "call-5"
+          },
+          {
+            "claim": "out-2",
+            "description": "node 2 (get_credible_website): parameter name error",
+            "fault_id": "second",
+            "persistence": "transient",
+            "task": "call-2"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "simultaneous",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-5",
+                "delay": 0.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "staggered",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-5",
+                "delay": 1.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "during_activation",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-5",
+                "delay": 0.0,
+                "event": "activation",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:44136fa355b3678a1146",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "find_nearest_grocery_store_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-1",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-1"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "get_credible_website_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-2",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-2"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "download_recipe_agent",
+            "duration": 6.0,
+            "late_reads": [],
+            "reads": [
+              "out-2"
+            ],
+            "task_id": "call-3",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-3"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "check_ingredient_availability_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-3",
+              "out-1"
+            ],
+            "task_id": "call-4",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-4"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "get_user_location_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-5",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-5"
+            ]
+          },
+          {
+            "actions": [
+              "respond"
+            ],
+            "agent": "responder",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-4"
+            ],
+            "task_id": "response",
+            "tokens": [
+              1200,
+              400
+            ],
+            "writes": [
+              "answer"
+            ]
+          }
+        ],
+        "suite": "pararecover",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "PR_disjoint_2": {
+        "answer_claims": [
+          "out-1",
+          "out-2",
+          "out-3",
+          "out-4",
+          "out-5",
+          "out-6",
+          "out-7",
+          "out-8",
+          "answer"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 2.0,
+        "description": "ParaRecover Level-2 record 1654 (disjoint cones; parameter name error, missing dependency)",
+        "eager_claims": [],
+        "family": "PR_disjoint_2",
+        "faults": [
+          {
+            "claim": "out-7",
+            "description": "node 7 (getProductSpecifications): parameter name error",
+            "fault_id": "first",
+            "persistence": "transient",
+            "task": "call-7"
+          },
+          {
+            "claim": "out-8",
+            "description": "node 8 (compareSpecifications): missing dependency",
+            "fault_id": "second",
+            "persistence": "transient",
+            "task": "call-8"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "simultaneous",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-7",
+                "delay": 0.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "staggered",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-7",
+                "delay": 1.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "during_activation",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-7",
+                "delay": 0.0,
+                "event": "activation",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:44136fa355b3678a1146",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "searchProducts_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-1",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-1"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "getPopularBrands_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-2",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-2"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "getProductSpecifications_agent",
+            "duration": 6.0,
+            "late_reads": [],
+            "reads": [
+              "out-1"
+            ],
+            "task_id": "call-3",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-3"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "getProductSpecifications_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-1"
+            ],
+            "task_id": "call-4",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-4"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "getProductSpecifications_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [
+              "out-1"
+            ],
+            "task_id": "call-5",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-5"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "getProductSpecifications_agent",
+            "duration": 6.0,
+            "late_reads": [],
+            "reads": [
+              "out-1"
+            ],
+            "task_id": "call-6",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-6"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "getProductSpecifications_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-6"
+            ],
+            "task_id": "call-7",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-7"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "compareSpecifications_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [
+              "out-3",
+              "out-4",
+              "out-5"
+            ],
+            "task_id": "call-8",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-8"
+            ]
+          },
+          {
+            "actions": [
+              "respond"
+            ],
+            "agent": "responder",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-8"
+            ],
+            "task_id": "response",
+            "tokens": [
+              1200,
+              400
+            ],
+            "writes": [
+              "answer"
+            ]
+          }
+        ],
+        "suite": "pararecover",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "PR_nested_1": {
+        "answer_claims": [
+          "out-1",
+          "out-2",
+          "out-3",
+          "out-4",
+          "out-5",
+          "answer"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 2.0,
+        "description": "ParaRecover Level-2 record 1568 (nested cones; parameter name error, parameter type error)",
+        "eager_claims": [],
+        "family": "PR_nested_1",
+        "faults": [
+          {
+            "claim": "out-2",
+            "description": "node 2 (compose_email): parameter name error",
+            "fault_id": "first",
+            "persistence": "transient",
+            "task": "call-2"
+          },
+          {
+            "claim": "out-5",
+            "description": "node 5 (log_rsvp_responses): parameter type error",
+            "fault_id": "second",
+            "persistence": "transient",
+            "task": "call-5"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "simultaneous",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-2",
+                "delay": 0.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "staggered",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-2",
+                "delay": 1.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "during_activation",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-2",
+                "delay": 0.0,
+                "event": "activation",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:44136fa355b3678a1146",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "get_all_community_members_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-1",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-1"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "compose_email_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [
+              "out-1"
+            ],
+            "task_id": "call-2",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-2"
+            ]
+          },
+          {
+            "actions": [
+              "send_bulk_emails"
+            ],
+            "agent": "send_bulk_emails_agent",
+            "duration": 6.0,
+            "late_reads": [],
+            "reads": [
+              "out-1",
+              "out-2"
+            ],
+            "task_id": "call-3",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-3"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "fetch_rsvp_responses_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-3"
+            ],
+            "task_id": "call-4",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-4"
+            ]
+          },
+          {
+            "actions": [
+              "log_rsvp_responses"
+            ],
+            "agent": "log_rsvp_responses_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [
+              "out-4"
+            ],
+            "task_id": "call-5",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-5"
+            ]
+          },
+          {
+            "actions": [
+              "respond"
+            ],
+            "agent": "responder",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-3",
+              "out-5"
+            ],
+            "task_id": "response",
+            "tokens": [
+              1200,
+              400
+            ],
+            "writes": [
+              "answer"
+            ]
+          }
+        ],
+        "suite": "pararecover",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "PR_nested_2": {
+        "answer_claims": [
+          "out-1",
+          "out-2",
+          "out-3",
+          "out-4",
+          "out-5",
+          "answer"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 2.0,
+        "description": "ParaRecover Level-2 record 1574 (nested cones; wrong tool name, parameter name error, illegal parameter value)",
+        "eager_claims": [],
+        "family": "PR_nested_2",
+        "faults": [
+          {
+            "claim": "out-1",
+            "description": "node 1 (retrieve_valid_animal_id): wrong tool name",
+            "fault_id": "first",
+            "persistence": "transient",
+            "task": "call-1"
+          },
+          {
+            "claim": "out-2",
+            "description": "node 2 (locate_animal_position): parameter name error",
+            "fault_id": "second",
+            "persistence": "transient",
+            "task": "call-2"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "simultaneous",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-1",
+                "delay": 0.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "staggered",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-1",
+                "delay": 1.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "during_activation",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-1",
+                "delay": 0.0,
+                "event": "activation",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:44136fa355b3678a1146",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "retrieve_valid_animal_id_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-1",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-1"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "locate_animal_position_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [
+              "out-1"
+            ],
+            "task_id": "call-2",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-2"
+            ]
+          },
+          {
+            "actions": [
+              "place_trap"
+            ],
+            "agent": "place_trap_agent",
+            "duration": 6.0,
+            "late_reads": [],
+            "reads": [
+              "out-2"
+            ],
+            "task_id": "call-3",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-3"
+            ]
+          },
+          {
+            "actions": [
+              "add_bait_to_trap"
+            ],
+            "agent": "add_bait_to_trap_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-3"
+            ],
+            "task_id": "call-4",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-4"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "check_trap_status_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [
+              "out-4"
+            ],
+            "task_id": "call-5",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-5"
+            ]
+          },
+          {
+            "actions": [
+              "respond"
+            ],
+            "agent": "responder",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-5"
+            ],
+            "task_id": "response",
+            "tokens": [
+              1200,
+              400
+            ],
+            "writes": [
+              "answer"
+            ]
+          }
+        ],
+        "suite": "pararecover",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "PR_overlap_1": {
+        "answer_claims": [
+          "out-1",
+          "out-2",
+          "out-3",
+          "out-4",
+          "answer"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 2.0,
+        "description": "ParaRecover Level-2 record 1598 (overlap cones; missing dependency, parameter name error)",
+        "eager_claims": [],
+        "family": "PR_overlap_1",
+        "faults": [
+          {
+            "claim": "out-2",
+            "description": "node 2 (filter_vegetables_by_climate): missing dependency",
+            "fault_id": "first",
+            "persistence": "transient",
+            "task": "call-2"
+          },
+          {
+            "claim": "out-3",
+            "description": "node 3 (get_seasonal_vegetables): parameter name error",
+            "fault_id": "second",
+            "persistence": "transient",
+            "task": "call-3"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "simultaneous",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-2",
+                "delay": 0.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "staggered",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-2",
+                "delay": 1.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "during_activation",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-2",
+                "delay": 0.0,
+                "event": "activation",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:44136fa355b3678a1146",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "get_local_climate_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-1",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-1"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "filter_vegetables_by_climate_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [
+              "out-1"
+            ],
+            "task_id": "call-2",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-2"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "get_seasonal_vegetables_agent",
+            "duration": 6.0,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-3",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-3"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "get_vegetable_prices_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-2",
+              "out-3"
+            ],
+            "task_id": "call-4",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-4"
+            ]
+          },
+          {
+            "actions": [
+              "respond"
+            ],
+            "agent": "responder",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-4"
+            ],
+            "task_id": "response",
+            "tokens": [
+              1200,
+              400
+            ],
+            "writes": [
+              "answer"
+            ]
+          }
+        ],
+        "suite": "pararecover",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "PR_overlap_2": {
+        "answer_claims": [
+          "out-1",
+          "out-2",
+          "out-3",
+          "out-4",
+          "answer"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 2.0,
+        "description": "ParaRecover Level-2 record 1625 (overlap cones; parameter name error, parameter type error, missing required parameter)",
+        "eager_claims": [],
+        "family": "PR_overlap_2",
+        "faults": [
+          {
+            "claim": "out-1",
+            "description": "node 1 (get_child_desires): parameter name error",
+            "fault_id": "first",
+            "persistence": "transient",
+            "task": "call-1"
+          },
+          {
+            "claim": "out-2",
+            "description": "node 2 (extract_vegetables): parameter type error",
+            "fault_id": "second",
+            "persistence": "transient",
+            "task": "call-2"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "simultaneous",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-1",
+                "delay": 0.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "staggered",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-1",
+                "delay": 1.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "first",
+              "second"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "during_activation",
+            "params": {},
+            "triggers": {
+              "first": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "second": {
+                "claim": "out-1",
+                "delay": 0.0,
+                "event": "activation",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:44136fa355b3678a1146",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "get_child_desires_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-1",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-1"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "extract_vegetables_agent",
+            "duration": 4.5,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "call-2",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-2"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "check_seed_inventory_agent",
+            "duration": 6.0,
+            "late_reads": [],
+            "reads": [
+              "out-2"
+            ],
+            "task_id": "call-3",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-3"
+            ]
+          },
+          {
+            "actions": [
+              "assign_garden_plots"
+            ],
+            "agent": "assign_garden_plots_agent",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-1",
+              "out-3"
+            ],
+            "task_id": "call-4",
+            "tokens": [
+              700,
+              180
+            ],
+            "writes": [
+              "out-4"
+            ]
+          },
+          {
+            "actions": [
+              "respond"
+            ],
+            "agent": "responder",
+            "duration": 3.0,
+            "late_reads": [],
+            "reads": [
+              "out-1",
+              "out-2",
+              "out-3",
+              "out-4"
+            ],
+            "task_id": "response",
+            "tokens": [
+              1200,
+              400
+            ],
+            "writes": [
+              "answer"
+            ]
+          }
+        ],
+        "suite": "pararecover",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      }
+    },
+    "policies": {
+      "advisory": {
+        "action_gate": true,
+        "adaptation_of": "CoAgent-style",
+        "advisory": true,
+        "barrier": "none",
+        "cancellation": false,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Version-aware advisory repair: publish a checked corrected version and notify every consumer of a superseded version; each agent decides whether to reread and rerun. No mechanical invalidation, cancellation, or fencing.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": false,
+        "gate_lineage": true,
+        "invalidation": false,
+        "name": "advisory",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "local_repair",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "claim_rerun": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": false,
+        "description": "Claim-level selective rerun without correction: invalidate the claim cone and rerun it.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "claim_rerun",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "coarse": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": false,
+        "description": "Producer-level selective recovery: discard every claim of the faulty producer and its cone.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "coarse",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "coarse",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "online": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Online claim-level checked correction: invalidate the claim cone, publish a checked replacement, and rerun only consumers.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "online",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "restart": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": false,
+        "description": "Full restart: discard every attempt and rerun the plan.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "restart",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "restart",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "suffix": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": false,
+        "description": "Suffix replay: rerun the faulty task and every later task.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "suffix",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "suffix",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "verify_before": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": false,
+        "correction": true,
+        "description": "Verify-before: consumers read only verified evidence; same checker and corrector.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "verify_before",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      }
+    },
+    "schedules": {
+      "PR_disjoint_1": [
+        "simultaneous",
+        "staggered",
+        "during_activation"
+      ],
+      "PR_disjoint_2": [
+        "simultaneous",
+        "staggered",
+        "during_activation"
+      ],
+      "PR_nested_1": [
+        "simultaneous",
+        "staggered",
+        "during_activation"
+      ],
+      "PR_nested_2": [
+        "simultaneous",
+        "staggered",
+        "during_activation"
+      ],
+      "PR_overlap_1": [
+        "simultaneous",
+        "staggered",
+        "during_activation"
+      ],
+      "PR_overlap_2": [
+        "simultaneous",
+        "staggered",
+        "during_activation"
+      ]
+    },
+    "suite": {
+      "clean": true,
+      "correction_budget": 3,
+      "extra": {},
+      "families": [
+        "PR_nested_1",
+        "PR_nested_2",
+        "PR_overlap_1",
+        "PR_overlap_2",
+        "PR_disjoint_1",
+        "PR_disjoint_2"
+      ],
+      "horizon": 400.0,
+      "keep_events": false,
+      "name": "pararecover",
+      "policies": [
+        "restart",
+        "suffix",
+        "coarse",
+        "claim_rerun",
+        "online",
+        "verify_before",
+        "advisory"
+      ],
+      "schedules": "all",
+      "seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "template": "dev",
+      "verifier": "source_check"
+    }
+  }
+}

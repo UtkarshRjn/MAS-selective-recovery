@@ -30,6 +30,33 @@ PUBLISHED = {
     "muse-coding": {"pairs": 95, "none": 57, "restart": 87, "suffix": 78, "coarse": 77},
 }
 
+# Whether each fault is accidental or adversarial, from the table in evals/README.md.
+# In the rows the two report faults are named controlled_stale_report and
+# controlled_false_test_report, and every name carries a placement such as @coder:2.
+FAULT_KIND = {
+    "bad_patch": "accidental",
+    "drop_requirement": "accidental",
+    "semantic_mutation": "accidental",
+    "tester_timeout": "accidental",
+    "stale_report": "accidental",
+    "requirement_hijack": "adversarial",
+    "false_test_report": "adversarial",
+}
+
+# Failures without recovery, and rescues per method, quoted in the report for each kind of fault.
+PUBLISHED_KINDS = {
+    "gpt-oss-coding": {"accidental": {"failed": 23, "restart": 23, "suffix": 13, "coarse": 13},
+                       "adversarial": {"failed": 10, "restart": 10, "suffix": 10, "coarse": 10}},
+    "muse-coding": {"accidental": {"failed": 26, "restart": 21, "suffix": 12, "coarse": 12},
+                    "adversarial": {"failed": 12, "restart": 9, "suffix": 9, "coarse": 9}},
+}
+
+# Failures that restart did not rescue, per task: (count, whether the task's clean run succeeded).
+PUBLISHED_UNRESCUED = {
+    "gpt-oss-coding": {},
+    "muse-coding": {16: (8, False)},
+}
+
 Key = tuple[int, str]
 
 
@@ -77,6 +104,18 @@ def classify(before: dict[Key, bool], after: dict[Key, bool], errored: set[Key] 
     return counts
 
 
+def fault_kind(scenario: str) -> str:
+    """Accidental or adversarial, from a scenario name such as controlled_stale_report@tester:2."""
+    name = scenario.split("@")[0].removeprefix("controlled_")
+    return FAULT_KIND.get(name, "unlabelled")
+
+
+def clean_outcomes(rows: list[dict]) -> dict[int, bool]:
+    """Whether each MBPP task succeeded with no fault injected and no recovery."""
+    return {row["task_id"]: bool(row["success"])
+            for row in rows if row.get("dataset") == "mbpp" and row["method"] == "clean"}
+
+
 def mcnemar_exact(a_only: int, b_only: int) -> float:
     """Exact two-sided McNemar test on the discordant pairs."""
     n = a_only + b_only
@@ -91,7 +130,7 @@ def discordant(a: dict[Key, bool], b: dict[Key, bool]) -> tuple[int, int]:
     return sum(a[k] and not b[k] for k in shared), sum(b[k] and not a[k] for k in shared)
 
 
-def report(name: str, rows: list[dict]) -> dict[str, int]:
+def report(name: str, rows: list[dict]) -> tuple[dict[str, int], dict]:
     before = baseline(rows)
     runs = {method: recovered(rows, method, set(before)) for method in METHODS}
     after = {method: outcome for method, (outcome, _errored) in runs.items()}
@@ -135,9 +174,46 @@ def report(name: str, rows: list[dict]) -> dict[str, int]:
         cell = by_scenario[scenario]
         print(f"| {scenario} | {cell['failed']} | " + " | ".join(str(cell[m]) for m in METHODS) + " |")
 
+    # Both labelled kinds always print; "unlabelled" only if a fault name is missing from FAULT_KIND.
+    by_kind: dict[str, dict[str, int]] = defaultdict(
+        lambda: defaultdict(int), {kind: defaultdict(int) for kind in ("accidental", "adversarial")})
+    for (task, scenario), was_ok in before.items():
+        if was_ok:
+            continue
+        cell = by_kind[fault_kind(scenario)]
+        cell["failed"] += 1
+        for method in METHODS:
+            if after[method].get((task, scenario)):
+                cell[method] += 1
+    print("\nAccidental versus adversarial faults (labels from evals/README.md):\n")
+    print("| Kind of fault | Failed without recovery | " + " | ".join(METHODS) + " |")
+    print("|---|---:|" + "---:|" * len(METHODS))
+    for kind, cell in by_kind.items():
+        print(f"| {kind} | {cell['failed']} | " + " | ".join(str(cell[m]) for m in METHODS) + " |")
+
+    clean = clean_outcomes(rows)
+    unrescued: dict[int, int] = defaultdict(int)
+    for (task, scenario), was_ok in before.items():
+        if not was_ok and not after["restart"].get((task, scenario)):
+            unrescued[task] += 1
+    print("\nFailures that restart did not rescue, by task. If the task's clean run also fails, "
+          "the model cannot do the task; recovery did not fail.\n")
+    if not unrescued:
+        print("None: restart rescued every failure.")
+    else:
+        print("| Task | Not rescued by restart | Clean run succeeded |")
+        print("|---:|---:|---|")
+        for task in sorted(unrescued):
+            ok = clean.get(task)
+            print(f"| {task} | {unrescued[task]} | {'no clean run' if ok is None else 'yes' if ok else 'no'} |")
+
     totals = {"pairs": len(before), "none": successes}
     totals.update({method: sum(after[method].values()) for method in METHODS})
-    return totals
+    details = {
+        "kinds": {kind: dict(cell) for kind, cell in by_kind.items()},
+        "unrescued": {task: (count, clean.get(task)) for task, count in unrescued.items()},
+    }
+    return totals, details
 
 
 def main() -> int:
@@ -153,10 +229,18 @@ def main() -> int:
 
     changed = 0
     for batch in BATCHES:
-        totals = report(batch, load(ROOT / batch / "rows.jsonl"))
+        totals, details = report(batch, load(ROOT / batch / "rows.jsonl"))
         if args.check and totals != PUBLISHED[batch]:
             changed += 1
             print(f"\nCHANGED {batch}: {totals}, README says {PUBLISHED[batch]}")
+        kinds = {kind: {f: cell.get(f, 0) for f in ("failed",) + METHODS} for kind, cell in details["kinds"].items()}
+        if args.check and kinds != PUBLISHED_KINDS[batch]:
+            changed += 1
+            print(f"\nCHANGED {batch} by kind of fault: {kinds}, report says {PUBLISHED_KINDS[batch]}")
+        if args.check and details["unrescued"] != PUBLISHED_UNRESCUED[batch]:
+            changed += 1
+            print(f"\nCHANGED {batch} failures restart did not rescue: {details['unrescued']}, "
+                  f"report says {PUBLISHED_UNRESCUED[batch]}")
     if args.check:
         print("\ncheck: OK" if not changed else f"\ncheck: {changed} batch(es) no longer match the README")
     return 1 if changed else 0

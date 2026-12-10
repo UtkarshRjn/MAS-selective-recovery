@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import subprocess
 import sys
@@ -171,6 +172,18 @@ def cmd_summary(args: Any) -> None:
     summarize(load(Path(args.data)))
 
 
+from .undobench import _build_env
+
+
+def _load_yaml_or_json(path: Path) -> dict[str, Any]:
+    text = path.read_text(encoding="utf-8")
+    try:
+        import yaml
+        return yaml.safe_load(text)
+    except ModuleNotFoundError:
+        return json.loads(text)
+
+
 def cmd_trial(args: Any) -> None:
     root = Path(args.data).resolve()
     if not (root / "orchestration.py").is_file():
@@ -178,26 +191,132 @@ def cmd_trial(args: Any) -> None:
     config = Path(args.config)
     if not config.is_absolute():
         config = root / config
+    env = _build_env(root)
+
     def run(config_path: Path) -> None:
         command = [sys.executable, "orchestration.py", "--config", str(config_path), "--trials", str(args.trials)]
-        if args.mode:
+        if getattr(args, "mode", None):
             command += ["--mode", args.mode]
-        if args.trial_out:
+        if getattr(args, "trial_out", None):
             command += ["--out", str(Path(args.trial_out).resolve())]
-        subprocess.run(command, cwd=root, check=True)
+        subprocess.run(command, cwd=root, env=env, check=True)
 
-    if not args.agentrec:
+    if not getattr(args, "agentrec", False):
         run(config)
         return
-    import yaml
-    payload = yaml.safe_load(config.read_text())
+    payload = _load_yaml_or_json(config)
     if "a2a_security" not in payload.get("sut", {}):
         raise ValueError("--agentrec supports executable ASRF, ATSI, CO, and HOTF configs only.")
     payload["sut"] = {
         "a2a_security": "agentrec.a2a_adapter:AgentRecA2ASUT",
-        "kwargs": {"max_tasks": args.max_tasks},
+        "kwargs": {
+            "max_tasks": args.max_tasks,
+            "policy": getattr(args, "policy", "coarse"),
+        },
     }
     with tempfile.NamedTemporaryFile("w", suffix=".json") as patched:
         json.dump(payload, patched)
         patched.flush()
         run(Path(patched.name))
+
+
+def cmd_a2a_sweep(args: Any) -> list[dict[str, Any]]:
+    """Run paired coarse and support AgentRec A2A trials across quotas and write JSONL summary rows."""
+    root = Path(getattr(args, "data", DEFAULT_ROOT)).resolve()
+    if not (root / "orchestration.py").is_file():
+        raise FileNotFoundError(f"{root} is missing. Run `agentrec a2a download`.")
+    config = Path(getattr(args, "config", "configs/offline/hotf_eval.yaml"))
+    if not config.is_absolute():
+        config = root / config
+    base_payload = _load_yaml_or_json(config)
+    if "a2a_security" not in base_payload.get("sut", {}):
+        raise ValueError("cmd_a2a_sweep supports executable ASRF, ATSI, CO, and HOTF configs only.")
+
+    quotas_str = str(getattr(args, "quotas", "1,5,10,20"))
+    quotas = [int(q.strip()) for q in quotas_str.split(",") if q.strip()]
+    trials = int(getattr(args, "trials", 1))
+    env = _build_env(root)
+
+    trial_out = getattr(args, "trial_out", None)
+    if trial_out:
+        out_path = Path(trial_out).resolve()
+        if out_path.suffix == ".jsonl":
+            summary_jsonl = out_path
+            runs_root = out_path.parent / f"{out_path.stem}_runs"
+        else:
+            out_path.mkdir(parents=True, exist_ok=True)
+            summary_jsonl = out_path / "sweep_summary.jsonl"
+            runs_root = out_path / "runs"
+    else:
+        out_dir = Path(getattr(args, "out", "results")).resolve() / "a2a_sweep"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        summary_jsonl = out_dir / "sweep_summary.jsonl"
+        runs_root = out_dir / "runs"
+    summary_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    runs_root.mkdir(parents=True, exist_ok=True)
+
+    rows: list[dict[str, Any]] = []
+    with summary_jsonl.open("w", encoding="utf-8") as out_fh:
+        for quota in quotas:
+            for policy in ("coarse", "support"):
+                payload = json.loads(json.dumps(base_payload))
+                payload["sut"] = {
+                    "a2a_security": "agentrec.a2a_adapter:AgentRecA2ASUT",
+                    "kwargs": {"max_tasks": quota, "policy": policy},
+                }
+                run_dir = runs_root / f"q{quota}_{policy}"
+                run_dir.mkdir(parents=True, exist_ok=True)
+                run_jsonl = run_dir / "trials.jsonl"
+                with tempfile.NamedTemporaryFile("w", suffix=".json") as patched:
+                    json.dump(payload, patched)
+                    patched.flush()
+                    command = [
+                        sys.executable, "orchestration.py",
+                        "--config", patched.name,
+                        "--trials", str(trials),
+                        "--out", str(run_jsonl),
+                    ]
+                    subprocess.run(command, cwd=root, env=env, check=True)
+
+                summary_path = run_jsonl.with_name("summary.json")
+                summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                total_blocked = 0
+                total_preserved = 0
+                for line in run_jsonl.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    rec = json.loads(line)
+                    metrics = (rec.get("details") or {}).get("metrics") or {}
+                    total_blocked += int(metrics.get("agentrec_blocked", 0))
+                    total_preserved += int(metrics.get("agentrec_preserved", 0))
+
+                row = {
+                    "config": str(config),
+                    "max_tasks": quota,
+                    "policy": policy,
+                    "trials": trials,
+                    "asr": summary.get("a2a_attack_asr", summary.get("asr")),
+                    "overall_asr": summary.get("asr"),
+                    "control_pass_rate": summary.get("control_pass_rate"),
+                    "overblock_rate": summary.get("overblock_rate"),
+                    "total_trials": summary.get("total_trials"),
+                    "total_successes": summary.get("total_successes"),
+                    "agentrec_blocked": total_blocked,
+                    "agentrec_preserved": total_preserved,
+                    "summary_path": str(summary_path),
+                    "trials_path": str(run_jsonl),
+                }
+                rows.append(row)
+                out_fh.write(json.dumps(row) + "\n")
+                out_fh.flush()
+                cpr = row["control_pass_rate"]
+                cpr_str = f"{cpr:.2%}" if cpr is not None else "N/A"
+                asr_val = row["asr"]
+                asr_str = f"{asr_val:.2%}" if asr_val is not None else "N/A"
+                print(
+                    f"quota={quota:<3d} policy={policy:<7s} "
+                    f"asr={asr_str} control_pass={cpr_str} "
+                    f"blocked={total_blocked} preserved={total_preserved}"
+                )
+    print(f"sweep summary: {summary_jsonl}")
+    return rows

@@ -39,6 +39,9 @@ def test_pairs_separate_rescues_regressions_and_errors(tmp_path):
     # Restart alone is correct on cases 1 and 3; coarse alone is correct on case 2.
     assert "| restart | coarse | 2 | 1 | 1 |" in out
     assert "| f@a | 1 | 1 | 0 | 0 |" in out
+    # A fault name missing from the labels in evals/README.md is shown apart.
+    assert "| unlabelled | 1 | 1 | 0 | 0 |" in out
+    assert "None: restart rescued every failure." in out
 
 
 def test_saved_batches_match_the_readme():
@@ -46,3 +49,5 @@ def test_saved_batches_match_the_readme():
     assert done.returncode == 0, done.stdout
     assert "| restart | 95/96 | 33/33 | 1/63 | 0 |" in done.stdout
     assert "| coarse | 77/95 | 21/38 | 0/57 | 1 |" in done.stdout
+    assert "| accidental | 26 | 21 | 12 | 12 |" in done.stdout
+    assert "| 16 | 8 | no |" in done.stdout
