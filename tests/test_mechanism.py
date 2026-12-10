@@ -17,8 +17,9 @@ from agentrec.mechanism.stats import (
     mcnemar_exact,
     quantile,
     summarize,
+    unsafe,
 )
-from agentrec.mechanism.suite import SuiteConfig, load_rows, manifest, preset, run_suite
+from agentrec.mechanism.suite import SuiteConfig, latest_by_cell, load_rows, manifest, preset, run_suite
 
 VOLATILE = {"wall_s", "lock", "idle_spins"}
 
@@ -80,7 +81,16 @@ def test_persistent_fault_needs_a_checked_correction() -> None:
 def test_applicability_and_versioned_handoff_prevent_a_forbidden_merge() -> None:
     assert cell("B", "p1_early", "online")["forbidden_effects"] == 0
     assert cell("B", "p1_early", "no_applicability")["forbidden_effects"] > 0
-    assert cell("B", "p1_early", "unversioned_handoff")["forbidden_effects"] > 0
+    assert cell("B", "p1_early", "file_lock")["forbidden_effects"] > 0
+
+
+@pytest.mark.parametrize("template", cases.TEMPLATES)
+@pytest.mark.parametrize("policy", ("atomix_style", "storm_style"))
+def test_read_validation_ignores_versions_bound_to_other_artifacts(policy: str, template: str) -> None:
+    case = cases.build("B", template)
+    for seed in range(10):
+        row = run_cell(case, case.schedules[0], seed, policies.get(policy), clean=True).row
+        assert row["outcome"] == "safe_completion" and not row.get("stalled"), (seed, row["outcome"])
 
 
 def test_invalidation_by_gate_ablation() -> None:
@@ -195,6 +205,30 @@ def test_suite_runner_freezes_its_manifest_and_resumes(tmp_path) -> None:
     changed = SuiteConfig("tiny", ("A",), ("online",), (0,), schedules="core")
     with pytest.raises(RuntimeError):
         run_suite(changed, out, progress=False)
+
+
+def test_suite_resume_reruns_infrastructure_errors(tmp_path) -> None:
+    config = SuiteConfig("tiny", ("A",), ("online",), (0,), schedules="core")
+    out = tmp_path / "tiny"
+    first = run_suite(config, out, progress=False)
+    lines = (out / "rows.jsonl").read_text().splitlines()
+    broken = json.loads(lines[0]) | {"outcome": "infrastructure_error"}
+    (out / "rows.jsonl").write_text("\n".join([json.dumps(broken), *lines[1:]]) + "\n")
+    again = run_suite(config, out, progress=False)
+    assert again["ran"] == 1 and again["skipped"] == first["ran"] - 1
+    latest = latest_by_cell(load_rows(out))
+    assert len(latest) == first["ran"]
+    assert all(row["outcome"] != "infrastructure_error" for row in latest)
+
+
+def test_unsafe_counts_forbidden_or_duplicate_effects_not_incompletion() -> None:
+    assert unsafe({"outcome": "safe_but_incomplete", "safe": False, "safe_history": True}) == 0.0
+    assert unsafe({"outcome": "unsafe_incomplete", "safe_history": False}) == 1.0
+    assert unsafe({"outcome": "safe_but_incomplete", "forbidden_effects": 0, "duplicate_effects": 0}) == 0.0
+    assert unsafe({"outcome": "correct_but_unsafe", "duplicate_effects": 1}) == 1.0
+    row = cell("C", "pre_commit", "inv_off_gate_on")
+    assert row["outcome"] == "safe_but_incomplete"
+    assert summarize([row])["inv_off_gate_on"]["unsafe_rate"] == 0.0
 
 
 def test_presets_match_the_plan() -> None:

@@ -201,6 +201,7 @@ class MonitorRuntime:
         self.attempt_canceller: Callable[[str], None] | None = None
         self.resource_locks: dict[str, asyncio.Lock] = {}
         self.actions: dict[str, ProposedAction] = {}
+        self.compensate_on_commit: set[str] = set()
         self.accounts: dict[str, AttemptAccount] = {}
         self.requests = RequestLog()
         self.latest_attempt: dict[str, str] = {}
@@ -460,6 +461,17 @@ class MonitorRuntime:
     def latest_live_locked(self, claim_id: str) -> Evidence | None:
         return self._allowed_locked(claim_id, verified_only=False)
 
+    def _stale_read_locked(self, ref: EvidenceRef) -> bool:
+        """A read is stale when a newer live version about the same artifacts exists.
+
+        Versions bound to other artifacts (a report on a different patch) are not newer reads of this one.
+        """
+        evidence = self.graph.get(ref)
+        if evidence is None:
+            return True
+        latest = self._allowed_locked(ref.claim_id, verified_only=False, applicable_to=evidence.applies_to)
+        return latest is None or latest.version != ref.version
+
     def _copy(self, evidence: Evidence) -> Evidence:
         return replace(evidence, value=copy.deepcopy(evidence.value))
 
@@ -576,8 +588,7 @@ class MonitorRuntime:
                     stale = True
             if self.config.read_version_validation:
                 for ref in message.evidence_versions:
-                    latest = self.latest_live_locked(ref.claim_id)
-                    if latest is None or latest.version != ref.version:
+                    if self._stale_read_locked(ref):
                         self.read_validation_rejects += 1
                         self.graph.record("output_rejected", message.attempt_id, {"claim_id": message.claim_id, "reason": "stale_read"})
                         return _Handled({"accepted": False, "reason": "stale_read"}, ["progress"])
@@ -724,8 +735,7 @@ class MonitorRuntime:
                     blocker = "attempt_ineligible"
             if blocker is None and self.config.read_version_validation:
                 for ref in action.evidence_versions:
-                    latest = self.latest_live_locked(ref.claim_id)
-                    if latest is None or latest.version != ref.version:
+                    if self._stale_read_locked(ref):
                         blocker = "stale_read"
                         self.read_validation_rejects += 1
                         break
@@ -824,6 +834,9 @@ class MonitorRuntime:
             self.graph.record("remote_commit", done.proposing_attempt, {"action_id": action_id})
             self._ledger(EffectPhase.ACKNOWLEDGED, done)
             self.graph.record("action_acknowledged", done.proposing_attempt, {"action_id": action_id})
+            if action_id in self.compensate_on_commit:
+                self.compensate_on_commit.discard(action_id)
+                self._compensate_locked(done)
             self._maybe_release_locked()
         await self._notify(["progress", f"action:{action_id}"])
         return {"dispatched": True, "transport": "ok"}
@@ -1201,6 +1214,7 @@ class MonitorRuntime:
     def _regret_effects_locked(self) -> None:
         """Flag dispatched effects whose support died after dispatch; compensate when allowed."""
         flagged = {record.action_id for record in self.ledger.phase(EffectPhase.SUPPORT_INVALIDATED)}
+        committed = {record.action_id for record in self.ledger.phase(EffectPhase.COMMITTED)}
         for action in self.actions.values():
             if action.approval_status != ApprovalStatus.DISPATCHED or action.action_id in flagged:
                 continue
@@ -1210,10 +1224,16 @@ class MonitorRuntime:
                 continue
             self.regretted.append(action.action_id)
             self._ledger(EffectPhase.SUPPORT_INVALIDATED, action, irreversible=self.contracts.irreversible(action.tool))
-            contract = self.contracts.get(action.tool)
-            if self.config.compensate and contract is not None and contract.compensate is not None:
-                tool, arguments = contract.compensate(dict(action.arguments))
-                self._spawn(lambda action=action, tool=tool, arguments=arguments: self._compensate(action, tool, arguments))
+            if action.action_id in committed:
+                self._compensate_locked(action)
+            else:
+                self.compensate_on_commit.add(action.action_id)
+
+    def _compensate_locked(self, action: ProposedAction) -> None:
+        contract = self.contracts.get(action.tool)
+        if self.config.compensate and contract is not None and contract.compensate is not None:
+            tool, arguments = contract.compensate(dict(action.arguments))
+            self._spawn(lambda: self._compensate(action, tool, arguments))
 
     async def _compensate(self, original: ProposedAction, tool: str, arguments: dict[str, Any]) -> None:
         compensation = ProposedAction(
@@ -1290,7 +1310,10 @@ class MonitorRuntime:
                     await self._notify(handled.notifies or ["progress"])
                 if accepted is False:
                     async with self.lock:
+                        # A stale revision is retried, so the round that produced it is not charged.
+                        self.corrections_used = max(0, self.corrections_used - 1)
                         for claim_id in view.claims:
+                            self.claim_rounds[claim_id] = max(0, self.claim_rounds.get(claim_id, 0) - 1)
                             if claim_id in self.obligations and self.obligations[claim_id].open:
                                 self.obligations[claim_id].handled = False
                         self.rebases += 1
@@ -1574,7 +1597,15 @@ class MonitorRuntime:
             self.recovery_applied = True
         await self._notify(["progress"])
         if isinstance(result, dict) and not result.get("accepted", False):
-            return "active plan" not in str(result.get("reason", "")) and "stale" not in str(result.get("reason", ""))
+            reason = str(result.get("reason", ""))
+            if "active plan" in reason or "stale" in reason:
+                return False
+            async with self.lock:
+                self.record("revision_rejected", self.recovery_id, {"reason": reason})
+                if self.unresolved is None:
+                    self.unresolved = f"recovery revision rejected: {reason}"
+                    self.settled = True
+            await self._notify(["progress"])
         return True
 
     async def publish_correction(self, claim_id: str, value: Any) -> EvidenceRef:

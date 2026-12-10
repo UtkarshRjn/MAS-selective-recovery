@@ -46,6 +46,8 @@ from .templates import Template
 PROTOCOL = "agentrec-workbench-decomposed-v1"
 INTERVENTIONS = ("inflight", "pre_effect")
 REVERT = "revert:"
+# Action ids are positional, so `act` has a fixed number of action slots per effect tool.
+SLOTS_PER_TOOL = 4
 RESOURCES = {
     "email.send_email": lambda a: f"mailbox:{a.get('recipient')}",
     "calendar.create_event": lambda a: "calendar:events",
@@ -126,14 +128,21 @@ class WorkBenchCase:
     def _plan(effects: list[tuple[str, dict[str, str]]]) -> dict[str, Any]:
         return {"actions": [{"tool": tool, "arguments": dict(arguments)} for tool, arguments in effects]}
 
-    def _planned(self, tool: str):
+    def _planned(self, tool: str, slot: int):
         def arguments(values: dict[str, Any], _ctx: StepContext) -> dict[str, Any] | None:
-            for planned, args in plan_effects(values["plan"]):
-                if planned == tool:
-                    return dict(args)
-            return None
+            matches = [args for planned, args in plan_effects(values["plan"]) if planned == tool]
+            return dict(matches[slot]) if slot < len(matches) else None
 
         return arguments
+
+    @staticmethod
+    def _act(values: dict[str, Any], _ctx: StepContext) -> dict[str, Any]:
+        effects = plan_effects(values["plan"])
+        counts = Counter(tool for tool, _args in effects)
+        over = sorted(tool for tool, count in counts.items() if count > SLOTS_PER_TOOL)
+        if over:
+            raise ValueError(f"plan has more than {SLOTS_PER_TOOL} calls to {', '.join(over)}")
+        return {"acted": {"planned": len(effects)}}
 
     def steps(self) -> tuple[StepSpec, ...]:
         out = [
@@ -144,10 +153,12 @@ class WorkBenchCase:
         out.append(StepSpec("decide", "decision_agent", ("plan",), self._decide,
                             reads=tuple(lookup.claim for lookup in self.template.lookups), duration=0, tokens=(0, 0)))
         out.append(StepSpec(
-            "act", "actor", ("acted",),
-            lambda values, _ctx: {"acted": {"planned": len(plan_effects(values["plan"]))}},
+            "act", "actor", ("acted",), self._act,
             reads=("plan",), duration=0, tokens=(0, 0),
-            actions=tuple(ActionSpec(tool, self._planned(tool)) for tool in self.template.effect_tools),
+            actions=tuple(
+                ActionSpec(tool, self._planned(tool, slot))
+                for tool in self.template.effect_tools for slot in range(SLOTS_PER_TOOL)
+            ),
         ))
         return tuple(out)
 

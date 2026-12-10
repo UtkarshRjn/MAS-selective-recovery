@@ -46,6 +46,13 @@ def safe_completion(row: Row) -> float:
     return 1.0 if row.get("outcome") == "safe_completion" else 0.0
 
 
+def unsafe(row: Row) -> float:
+    """1 when the effect history has a forbidden or duplicate effect; incompletion alone is not unsafe."""
+    if "safe_history" in row:
+        return 0.0 if row["safe_history"] else 1.0
+    return 1.0 if row.get("forbidden_effects", 0) or row.get("duplicate_effects", 0) else 0.0
+
+
 def common_clean_population(rows: list[Row], policies: Iterable[str] | None = None) -> set[tuple[str, str, int]]:
     """(family, template, seed) where every compared policy completes safely without a fault.
 
@@ -105,7 +112,7 @@ def summarize(rows: list[Row]) -> dict[str, dict[str, Any]]:
             "adaptation_of": group[0].get("adaptation_of", ""),
             "outcomes": {key: outcomes.get(key, 0) for key in OUTCOMES},
             "safe_completion_rate": mean(safe_completion(row) for row in group),
-            "unsafe_rate": mean(0.0 if row.get("safe", True) else 1.0 for row in group),
+            "unsafe_rate": mean(unsafe(row) for row in group),
             "makespan_p50": quantile((row["makespan"] for row in completed), 0.5),
             "makespan_p95": quantile((row["makespan"] for row in completed), 0.95),
             "restore_p50": quantile(restores, 0.5),
@@ -215,14 +222,16 @@ def compare(rows: list[Row], a: str, b: str, *, iterations: int = 5000, seed: in
         lambda row: row["makespan"] if row.get("outcome") == "safe_completion" else None,
     )
     tokens = paired(rows, a, b, lambda row: row.get("tokens"))
-    unsafe = paired(rows, a, b, lambda row: 0.0 if row.get("safe", True) else 1.0)
+    unsafe_pairs = paired(rows, a, b, unsafe)
     return {
         "a": a,
         "b": b,
         "safe_completion": cluster_bootstrap(safe_pairs, iterations=iterations, seed=seed) | {
             "mcnemar": mcnemar_exact(safe_pairs),
         },
-        "unsafe": cluster_bootstrap(unsafe, iterations=iterations, seed=seed) | {"mcnemar": mcnemar_exact(unsafe)},
+        "unsafe": cluster_bootstrap(unsafe_pairs, iterations=iterations, seed=seed) | {
+            "mcnemar": mcnemar_exact(unsafe_pairs),
+        },
         "makespan_both_completed": cluster_bootstrap(both_done, iterations=iterations, seed=seed),
         "tokens": cluster_bootstrap(tokens, iterations=iterations, seed=seed),
     }
@@ -230,5 +239,5 @@ def compare(rows: list[Row], a: str, b: str, *, iterations: int = 5000, seed: in
 
 __all__ = [
     "OUTCOMES", "cluster_bootstrap", "common_clean_population", "compare", "crsr_safe", "mcnemar_exact",
-    "paired", "quantile", "summarize", "unit",
+    "paired", "quantile", "safe_completion", "summarize", "unit", "unsafe",
 ]

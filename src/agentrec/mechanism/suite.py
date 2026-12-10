@@ -156,13 +156,17 @@ def load_rows(path: str | Path) -> list[dict[str, Any]]:
 
 def latest_by_cell(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The last row of each pilot cell; a rerun of an infrastructure error supersedes it."""
-    latest = {row["cell"]: row for row in rows}
+    latest = {_cell(row): row for row in rows}
     return list(latest.values())
 
 
+def _cell(row: dict[str, Any]) -> str:
+    return row["cell"] if "cell" in row else _row_key(row)
+
+
 def finished_cells(rows: list[dict[str, Any]]) -> set[str]:
-    """Pilot cells that need no rerun: their latest row is not an infrastructure error."""
-    return {row["cell"] for row in latest_by_cell(rows) if row.get("outcome") != "infrastructure_error"}
+    """Cells that need no rerun: their latest row is not an infrastructure error."""
+    return {_cell(row) for row in latest_by_cell(rows) if row.get("outcome") != "infrastructure_error"}
 
 
 def run_suite(config: SuiteConfig, out: str | Path, *, progress: bool = True) -> dict[str, Any]:
@@ -182,7 +186,7 @@ def run_suite(config: SuiteConfig, out: str | Path, *, progress: bool = True) ->
                                "rerun into a new directory to change code")
     else:
         manifest_path.write_text(json.dumps(current, indent=2, sort_keys=True, default=str))
-    done = {_row_key(row) for row in load_rows(directory)}
+    done = finished_cells(load_rows(directory))
     ran = skipped = errors = 0
     events_dir = directory / "events"
     with (directory / "rows.jsonl").open("a") as sink:

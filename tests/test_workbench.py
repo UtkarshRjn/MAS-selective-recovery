@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from agentrec.workbench.agents import fill, parse_reply
-from agentrec.workbench.case import agrees
+from agentrec.workbench.case import SLOTS_PER_TOOL, WorkBenchCase, agrees
 from agentrec.workbench.source import action_string, parse_action
 
 ROOT = Path(os.environ.get("AGENTREC_WORKBENCH_ROOT", "/tmp/upstream/WorkBench"))
@@ -30,6 +30,37 @@ def test_parse_reply_takes_answer_or_call() -> None:
     assert parse_reply('ANSWER {"email": "a@b"}') == ("ANSWER", {"email": "a@b"})
     assert parse_reply("ANSWER []") == ("ANSWER", [])
     assert parse_reply("no idea") is None
+
+
+def test_parse_reply_takes_the_last_keyword_even_after_prose() -> None:
+    reply = 'I will ANSWER once I have the data.\nCALL {"tool": "x", "arguments": {}}'
+    assert parse_reply(reply) == ("CALL", {"tool": "x", "arguments": {}})
+    assert parse_reply('CALL {"tool": "x", "arguments": {}}\nANSWER {"a": 1}') == ("ANSWER", {"a": 1})
+
+
+def test_parse_reply_ignores_keywords_inside_the_payload() -> None:
+    actions = [
+        {"tool": "email.send_email", "arguments": {"body": "please CALL me"}},
+        {"tool": "calendar.create_event", "arguments": {"name": "ANSWER {x}"}},
+    ]
+    assert parse_reply("ANSWER " + json.dumps(actions)) == ("ANSWER", actions)
+    call = {"tool": "x", "arguments": {"q": "who will ANSWER [1]"}}
+    assert parse_reply("thinking\nCALL " + json.dumps(call)) == ("CALL", call)
+    assert parse_reply('Final: ANSWER {"a": 1}') == ("ANSWER", {"a": 1})
+
+
+def test_act_dispatches_every_planned_call_of_a_tool() -> None:
+    plan = {"plan": {"actions": [
+        {"tool": "email.send_email", "arguments": {"recipient": "a"}},
+        {"tool": "calendar.create_event", "arguments": {"name": "m"}},
+        {"tool": "email.send_email", "arguments": {"recipient": "a"}},
+    ]}}
+    slots = [WorkBenchCase._planned(None, "email.send_email", slot)(plan, None) for slot in range(SLOTS_PER_TOOL)]
+    assert slots[:2] == [{"recipient": "a"}, {"recipient": "a"}] and slots[2:] == [None] * (SLOTS_PER_TOOL - 2)
+    assert WorkBenchCase._act(plan, None) == {"acted": {"planned": 3}}
+    over = {"plan": {"actions": [{"tool": "email.send_email", "arguments": {}}] * (SLOTS_PER_TOOL + 1)}}
+    with pytest.raises(ValueError):
+        WorkBenchCase._act(over, None)
 
 
 def test_fill_reads_params_and_inputs() -> None:
