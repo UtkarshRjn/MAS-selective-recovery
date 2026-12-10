@@ -2,7 +2,7 @@
 
 A shipping lookup returns two facts, the carrier and its price. If the price is wrong, the charge needs updating. The carrier booking can still be valid. Across our incident-response and order workflows, claim rerun and online recovery preserved all 48 independent stage instances. Restart preserved 9, suffix 15 and Atomix-style 42. All five policies finished all 12 fault-scheduled cases safely. The shipping trace shows exactly which policies executed the carrier-booking stage twice. [Stage attempts](evidence/shipping-replay.jsonl)
 
-[Benchmark coverage and relationship to earlier studies](coverage.md)
+[Research report (PDF)](../../docs/recovery-study/report.pdf) · [Benchmark coverage and relationship to earlier studies](coverage.md)
 
 ## Results across workloads
 

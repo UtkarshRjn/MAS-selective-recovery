@@ -21,7 +21,7 @@ from agentrec.mechanism.spec import CaseSpec, Reference, Schedule, StepSpec, Tri
 from agentrec.verifiers import failed, passed
 
 IMAGE = 'python@sha256:db20d8506e2f15b6db39b40b6015ca46bae855dec6dd326d462cfe79ae972893'
-MODEL = 'deepseek-v4-flash'
+MODEL = os.environ.get('MODEL_ID', 'deepseek-v4-flash')
 ENDPOINT = os.environ['MODEL_BASE_URL'].rstrip('/') + '/chat/completions'
 KEY_ENV = 'MODEL_API_KEY'
 REQUEST_OPTIONS = {'reasoning_effort': 'low'}

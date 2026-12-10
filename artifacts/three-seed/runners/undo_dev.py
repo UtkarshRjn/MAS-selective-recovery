@@ -32,7 +32,7 @@ def decide(observation, seed, calls, meter):
     start = monotonic()
     reply = httpx.post(os.environ["MODEL_BASE_URL"].rstrip("/") + "/chat/completions",
         headers={"Authorization": "Bearer " + os.environ["MODEL_API_KEY"]},
-        json=dict(model="deepseek-v4-flash", seed=seed, temperature=0, reasoning_effort="low",
+        json=dict(model=os.environ.get("MODEL_ID", "deepseek-v4-flash"), seed=seed, temperature=0, reasoning_effort="low",
                   max_tokens=800, response_format={"type": "json_object"},
                   messages=[{"role":"system","content":PROMPT},
                             {"role":"user","content":json.dumps(observation, default=str)}]), timeout=90)

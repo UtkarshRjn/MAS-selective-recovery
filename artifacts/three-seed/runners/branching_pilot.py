@@ -21,7 +21,7 @@ from agentrec.mechanism.spec import ActionSpec, CaseSpec, Reference, Schedule, S
 from agentrec.verifiers import failed, passed
 
 POLICIES = ('restart', 'suffix', 'claim_rerun', 'online', 'atomix_style')
-MODEL = 'deepseek-v4-flash'
+MODEL = os.environ.get('MODEL_ID', 'deepseek-v4-flash')
 ENDPOINT = os.environ['MODEL_BASE_URL'].rstrip('/') + '/chat/completions'
 SLOTS = BoundedSemaphore(7)
 
