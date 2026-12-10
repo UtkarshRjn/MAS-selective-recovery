@@ -156,7 +156,7 @@ def build(domain, branching, trace, seed, fault):
         if s.agent not in lookups:
             for k in s.writes:
                 expected_artifacts[k] = derived(s.agent,{r:truth[r] for r in s.reads})
-    return CaseSpec(family=domain,template=task.get('incident_id',task.get('order_id')),description='DeepSeek branching pilot',
+    return CaseSpec(family=domain,template=task.get('incident_id',task.get('order_id')),description=f'{MODEL} branching pilot',
         steps=tuple(steps),answer_claims=tuple(expected_artifacts),sources={},resources={},
         faults=(FaultSpec(fault,producer,target,lambda old:wrong),),schedules=(schedule,),
         checks=lambda world:{k:check for k in claim_lookup},eager_claims=tuple(claim_lookup),
@@ -188,6 +188,9 @@ def main():
     keys=[(domain,policy,seed,condition) for seed in args.seeds for domain,faults in catalogs.items()
           for condition in ('clean',*faults) for policy in POLICIES]
     previous={}
+    accepted_models = {MODEL}
+    if MODEL == "deepseek-v4-flash":
+        accepted_models.add("deepseek-ai/DeepSeek-V4.1-Flash-1017")
     if args.reuse:
         for line in args.reuse.read_text().splitlines():
             row=json.loads(line)
@@ -195,7 +198,7 @@ def main():
             condition='clean' if row['clean'] else result['schedule']
             key=(row['domain'],row['policy'],result['seed'],condition)
             if key in keys:
-                if key in previous or not all('DeepSeek' in c['model'] for c in row['calls']):
+                if key in previous or not all(c['model'] in accepted_models for c in row['calls']):
                     raise ValueError(f'Unexpected existing trial {key}')
                 previous[key]=dict(row,seed=result['seed'],condition=condition)
     with args.output.open('x') as out, ThreadPoolExecutor(4) as workers:
