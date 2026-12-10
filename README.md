@@ -4,6 +4,8 @@ An agent's incorrect output can become another agent's input. This project recor
 
 The two main evaluations cover simulated travel booking and Python programming tasks. Every recovery method receives the fault location and a copy of the same faulty execution. The system records messages, intermediate outputs, tool actions, dependencies, and model usage.
 
+The three-seed evaluation compares five recovery policies on coding, workplace actions, branching workflows, a database transfer and two-fault replay. [Results and reproduction instructions](artifacts/three-seed/README.md)
+
 ## Workflows
 
 | Workload | Setup | Evaluation |
