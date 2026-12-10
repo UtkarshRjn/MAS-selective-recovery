@@ -16,7 +16,10 @@ def expected_cells():
         return product([suite], tasks, SEEDS, ('clean', *faults), policies)
     yield from block('coding', [f'mbpp_{i}' for i in (2,3,4,7,8,9,11,12,14,16)], ['bad_patch@coder_pass2'])
     yield from block('workbench', WORKBENCH, ['inflight', 'pre_effect'], (*POLICIES, 'online_no_fallback'))
-    yield from block('transfer', ['RB-DB-001'], ['lost_debit_ack'])
+    for task in ('DB-001','DB-003','PAY-002','PAY-003','GIT-001','GIT-003','TICK-002',
+                 'CLOUD-002','CLOUD-003','CRM-002','CRM-003','MSG-001','MSG-003','STOR-001'):
+        condition = 'SCN-COMPENSATION-CRASH' if task == 'PAY-002' else 'SCN-LOST-ACK'
+        yield from block('undobench', ['RB-'+task], [condition])
     yield from block('pararecover', [f'PR_{r}_{i}' for r in ('disjoint','nested','overlap') for i in (1,2)],
                      ['simultaneous', 'staggered', 'during_activation'])
     for seed in SEEDS:
@@ -33,7 +36,7 @@ def main():
         raise ValueError('Missing, duplicate, or unexpected experiment cells')
     print('| Workload | Policy | Clean safe | Fault-scheduled safe | Mean tokens | Mean seconds |')
     print('|---|---|---:|---:|---:|---:|')
-    for suite in ('coding', 'workbench', 'branching', 'transfer', 'pararecover'):
+    for suite in ('coding', 'workbench', 'branching', 'undobench', 'pararecover'):
         for policy in (*POLICIES, 'online_no_fallback') if suite == 'workbench' else POLICIES:
             group = [r for r in rows if r['suite']==suite and r['policy']==policy]
             clean = [r for r in group if r['condition']=='clean']

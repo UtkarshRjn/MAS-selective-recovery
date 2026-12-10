@@ -20,11 +20,11 @@ Costs are means over all scheduled fault runs. ParaRecover uses simulated tokens
 | branching | claim_rerun | 6/6 | 12/12 | 1,663 | 4.57 |
 | branching | online | 6/6 | 12/12 | 1,696 | 5.06 |
 | branching | atomix_style | 6/6 | 12/12 | 1,668 | 3.58 |
-| transfer | restart | 3/3 | 3/3 | 433 | 3.79 |
-| transfer | suffix | 3/3 | 3/3 | 426 | 3.95 |
-| transfer | claim_rerun | 3/3 | 3/3 | 426 | 3.90 |
-| transfer | online | 3/3 | 3/3 | 628 | 5.07 |
-| transfer | atomix_style | 3/3 | 3/3 | 431 | 3.12 |
+| undobench | restart | 40/42 | 24/42 | 949 | 7.73 |
+| undobench | suffix | 40/42 | 36/42 | 937 | 7.42 |
+| undobench | claim_rerun | 41/42 | 37/42 | 937 | 7.28 |
+| undobench | online | 42/42 | 36/42 | 1,398 | 10.01 |
+| undobench | atomix_style | 41/42 | 37/42 | 973 | 7.56 |
 | pararecover | restart | 18/18 | 54/54 | 12,253 | 27.47 |
 | pararecover | suffix | 18/18 | 54/54 | 10,091 | 26.79 |
 | pararecover | claim_rerun | 18/18 | 54/54 | 9,195 | 26.91 |
@@ -33,4 +33,4 @@ Costs are means over all scheduled fault runs. ParaRecover uses simulated tokens
 
 Of 72 matched WorkBench fault cases, both policies passed 48, only fallback passed 11, only retry passed 5, and neither passed 8.
 
-Validated 1,428 unique scheduled runs.
+Validated 1,818 unique scheduled runs.

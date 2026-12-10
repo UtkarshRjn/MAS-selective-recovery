@@ -31,7 +31,7 @@ Set `MODEL_BASE_URL` to the OpenAI-compatible endpoint ending in `/v1` that serv
 docker pull python@sha256:db20d8506e2f15b6db39b40b6015ca46bae855dec6dd326d462cfe79ae972893
 "$PY" "$R/coding_team.py" "$M/evals/mbpp-50.json" "$RUN/coding.jsonl" --limit 10 --policies "$POLICIES" --seeds 0 1 2 --workers 7
 "$PY" "$R/branching_pilot.py" "$B" "$RUN/branching.jsonl" --seeds 0 1 2
-"$PY" "$R/undo_transfer.py" "$RUN/transfer.jsonl" --seeds 0 1 2
+"$PY" "$R/undo_dev.py" "$RUN/undo-dev.jsonl" --workers 14
 export AGENTREC_API_KEY="$MODEL_API_KEY"
 "$CLI" workbench freeze --root "$W" --commit 49c7dfd00c03d384ec59ea57374f50b766aa5613 --model "deepseek=deepseek-v4-flash@$MODEL_BASE_URL" --out "$RUN/workbench"
 "$CLI" workbench run "$RUN/workbench"
@@ -59,4 +59,12 @@ PY
 (cd "$A" && "$CLI" workbench run "$RUN/no-fallback")
 ```
 
-The coding, branching and transfer scripts record model calls and per-run traces locally. The committed CSV retains the measurements used in the report. The two evidence files retain the transfer call history and the selected branching stage attempts.
+The coding, branching and UndoBench scripts record model calls and per-run traces locally. The committed CSV retains the measurements used in the report. The UndoBench file includes native oracle violations, transport-level effects, per-call decisions and the monitor trace for each trial. The compact committed evidence retains the task, outcome, tool attempts, commit/ack flags, model decisions, and token counts. The original single-transfer study used a separate adapter and is archived separately.
+
+### UndoBench protocol
+
+All 14 native development plans run in fresh sandboxes for each task, seed, condition and policy. The first active scenario from each task is evaluated. To implement the task author's plan-step location, the adapter translates the step index to the named tool and its per-tool invocation number. Thirteen scenarios drop an acknowledgment after commit. The payment reversal fails before the compensating operation commits. Compare both actual injection counts and final results in [the task table](../undo-dev.md).
+
+The adapter supplies the scripted tool names and arguments. DeepSeek decides whether the targeted operation should execute, has already applied, or should stop. It sees the operation's initial and current sandbox state summaries and the last user-visible receipt. Injected exceptions are rendered as an absent acknowledgment. Other plan steps execute deterministically. Snapshots are an extra observation granted by this adapter. The model sees neither the native scorer nor the wire log. The same persistent sandbox is used during replay, so repeating an earlier successful step can duplicate an effect. Some faults target the last step and some plans have only one step. These cases test receipt reconciliation, with little opportunity for a scheduling policy to save downstream work.
+
+Run `python3 "$R/import_undo_dev.py" "$RUN/undo-dev.jsonl"` from a writable results checkout to regenerate the UndoBench rows, compact wire evidence and task table.

@@ -20,7 +20,7 @@ with (ROOT / "runs.csv").open() as source:
 plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "pdf.fonttype": 42})
 suites = {
     "coding": "Coding", "workbench": "WorkBench", "branching": "Incident +\ncommerce",
-    "transfer": "UndoBench\ntransfer", "pararecover": "ParaRecover\n(simulated)",
+    "undobench": "UndoBench\n(14 tasks)", "pararecover": "ParaRecover\n(simulated)",
 }
 fig, ax = plt.subplots(figsize=(7.2, 3.8))
 fig.subplots_adjust(left=.16, right=.99, top=.78, bottom=.10)
