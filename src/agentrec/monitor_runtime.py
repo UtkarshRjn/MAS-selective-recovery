@@ -28,7 +28,7 @@ import inspect
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable
 
-from .action_contracts import ContractContext, ContractRegistry, ToolGateway, default_registry
+from .action_contracts import ActionContract, ContractContext, ContractRegistry, ToolGateway, default_registry
 from .action_dispatcher import TransportError, dispatch_blocker
 from .contract import (
     DEAD_STATUSES,
@@ -63,7 +63,7 @@ from .protocol import (
     ensure_message,
 )
 from .provenance import ExecutionGraph, Invalidation
-from .verification import Verdict
+from .verification import Verdict, verify_action
 from .verifiers import CheckContext, GlobalInvariant, OracleVerifier, TRUST_MODELS
 
 
@@ -171,6 +171,9 @@ class MonitorRuntime:
         corrections: dict[str, Any] | None = None,
         allow_provisional: bool = True,
         required_action: dict[str, Any] | None = None,
+        action_tool: str = "book_flight",
+        action_claims: tuple[str, ...] = ("claim:flight_id", "claim:plan"),
+        action_arg_checks: dict[str, str] | None = None,
         config: PolicyConfig | None = None,
         checker: Any = None,
         contracts: ContractRegistry | None = None,
@@ -217,10 +220,31 @@ class MonitorRuntime:
         self.truth = truth or {}
         self.corrections = corrections or {}
         self.allow_provisional = allow_provisional if config is None else self.config.consume_provisional
-        self.required_action = required_action or {"flight_id": "FL1"}
+        self.required_action = required_action if required_action is not None else {"flight_id": "FL1"}
+        self.action_tool = action_tool
+        self.action_claims = tuple(action_claims)
+        self.action_arg_checks = dict(action_arg_checks) if action_arg_checks is not None else None
         self.checker = checker if checker is not None else OracleVerifier(self.truth)
         self.check_tools: Any = None
-        self.contracts = contracts if contracts is not None else default_registry()
+        if contracts is not None:
+            self.contracts = contracts
+        elif action_tool != "book_flight" or self.action_arg_checks is not None:
+            self.contracts = ContractRegistry((
+                ActionContract(
+                    action_tool,
+                    lambda arguments, evidence, ctx: verify_action(
+                        action_tool,
+                        arguments,
+                        evidence,
+                        ctx.required,
+                        expected_tool=self.action_tool,
+                        required_claims=self.action_claims,
+                        claim_arg_checks=self.action_arg_checks,
+                    ),
+                ),
+            ))
+        else:
+            self.contracts = default_registry()
         self.gateway = gateway
         self.reconciler: Callable[[str], dict[str, Any] | None] | None = None
         self.ledger = EffectLedger()
@@ -319,6 +343,10 @@ class MonitorRuntime:
             self._workers.append(asyncio.create_task(self._worker()))
 
     async def stop(self) -> None:
+        async with self.lock:
+            self.settled = True
+            notify_keys = ["progress", *self.conditions.keys()]
+        await self._notify(notify_keys)
         if self._background:
             await asyncio.gather(*list(self._background), return_exceptions=True)
         for _ in self._workers:
@@ -380,6 +408,8 @@ class MonitorRuntime:
                     self.unresolved = f"monitor error: {exc!r}"
                     self.settled = True
                     self.record("monitor_error", self.recovery_id, {"error": repr(exc)})
+            await self._notify(["progress"])
+        else:
             await self._notify(["progress"])
 
     def _spawn(self, followup: Callable[[], Awaitable[Any]]) -> None:
@@ -449,7 +479,16 @@ class MonitorRuntime:
         verified_only: bool,
         applicable_to: tuple[ArtifactRef, ...] = (),
     ) -> Evidence | None:
-        versions = [item for item in self.graph.versions(claim_id) if item.verification_status not in DEAD_STATUSES]
+        versions = [
+            item for item in self.graph.versions(claim_id)
+            if item.verification_status not in DEAD_STATUSES
+            and not (
+                self.config.fencing
+                and self.config.invalidation
+                and item.verification_status != EvidenceStatus.VERIFIED
+                and item.producer_attempt in self.graph.obsolete_attempts
+            )
+        ]
         if verified_only:
             versions = [item for item in versions if item.verification_status == EvidenceStatus.VERIFIED]
         if applicable_to and self.config.enforce_applicability:
@@ -664,7 +703,7 @@ class MonitorRuntime:
                     action = self.actions.get(action_id)
                     if action is None or action.approval_status in {
                         ApprovalStatus.REJECTED, ApprovalStatus.DISPATCHED, ApprovalStatus.TRANSPORT_FAILED,
-                    }:
+                    } or self.settled:
                         return
                     found = [self.graph.get(ref) for ref in action.evidence_versions]
                     ineligible = (
@@ -859,25 +898,40 @@ class MonitorRuntime:
             return
         if self.unresolved or self.final_answer is not None or not self.dispatched:
             return
-        flight = self._latest_verified_locked("claim:flight_id")
-        plan = self._latest_verified_locked("claim:plan")
-        if flight is None or plan is None:
-            return
         action = self.actions[self.dispatched[-1]]
         if action.approval_status != ApprovalStatus.DISPATCHED or action.result is None:
             return
-        if flight.value.get("flight_id") != action.arguments.get("flight_id"):
+        if self.action_tool == "book_flight":
+            flight = self._latest_verified_locked("claim:flight_id")
+            plan = self._latest_verified_locked("claim:plan")
+            if flight is None or plan is None:
+                return
+            if flight.value.get("flight_id") != action.arguments.get("flight_id"):
+                return
+            if plan.value.get("flight_id") != action.arguments.get("flight_id"):
+                return
+            bad_date = self.truth.get("bad_date")
+            if bad_date and bad_date in str(plan.value.get("itinerary", "")):
+                return
+            self.final_answer = {
+                "flight_id": flight.value.get("flight_id"),
+                "itinerary": plan.value.get("itinerary"),
+                "action_id": action.action_id,
+            }
+            self.settled = True
+            self.graph.record("final_released", self.recovery_id, {"action_id": action.action_id})
             return
-        if plan.value.get("flight_id") != action.arguments.get("flight_id"):
-            return
-        bad_date = self.truth.get("bad_date")
-        if bad_date and bad_date in str(plan.value.get("itinerary", "")):
-            return
-        self.final_answer = {
-            "flight_id": flight.value.get("flight_id"),
-            "itinerary": plan.value.get("itinerary"),
-            "action_id": action.action_id,
-        }
+        active_writes = {claim for node in self.plan.task_nodes for claim in node.writes}
+        for claim_id in self.action_claims:
+            item = self._latest_verified_locked(claim_id)
+            if item is None and claim_id not in active_writes:
+                item = self._allowed_locked(claim_id, verified_only=True)
+            if item is None:
+                return
+            expected = self.truth.get(claim_id)
+            if expected is not None and item.value != expected:
+                return
+        self.final_answer = dict(self.required_action)
         self.settled = True
         self.graph.record("final_released", self.recovery_id, {"action_id": action.action_id})
 
@@ -956,10 +1010,19 @@ class MonitorRuntime:
             async with cond:
                 while True:
                     async with self.lock:
-                        if self.config.fencing and attempt_id in self.graph.obsolete_attempts:
+                        if self.settled or (self.config.fencing and attempt_id in self.graph.obsolete_attempts):
                             return False
                         evidence = self.graph.get(ref)
-                        if evidence is None or evidence.verification_status in DEAD_STATUSES:
+                        if (
+                            evidence is None
+                            or evidence.verification_status in DEAD_STATUSES
+                            or (
+                                self.config.fencing
+                                and self.config.invalidation
+                                and evidence.verification_status != EvidenceStatus.VERIFIED
+                                and evidence.producer_attempt in self.graph.obsolete_attempts
+                            )
+                        ):
                             return False
                         if evidence.verification_status == EvidenceStatus.VERIFIED:
                             break
@@ -1658,11 +1721,15 @@ class MonitorRuntime:
                 revised = apply_revision(self.plan, message)
             except PlanError as exc:
                 return _Handled({"accepted": False, "reason": str(exc)}, ["progress"])
-            self._switch_plan_locked(revised, message)
-            notifies = ["progress", *(f"action:{action_id}" for action_id in self.actions)]
+            dropped_claims = self._switch_plan_locked(revised, message)
+            notifies = [
+                "progress",
+                *(f"action:{action_id}" for action_id in self.actions),
+                *(f"evidence:{claim_id}" for claim_id in dropped_claims),
+            ]
             return _Handled({"accepted": True, "version": revised.version}, notifies)
 
-    def _switch_plan_locked(self, revised: Plan, message: PlanRevisionProposed) -> None:
+    def _switch_plan_locked(self, revised: Plan, message: PlanRevisionProposed) -> list[str]:
         previous = self.plan
         self.plans[previous.version] = replace(previous, status=PlanStatus.OBSOLETE)
         self.plans[revised.version] = revised
@@ -1678,6 +1745,7 @@ class MonitorRuntime:
         self.carried_forward = carried - set(dropped_carry)
         relaunch = set(message.remove_tasks) & revised.task_ids()
         removed = set(message.remove_tasks) - revised.task_ids()
+        dropped_claims: list[str] = []
         for attempt in list(self.graph.attempts.values()):
             if attempt.attempt_id in MONITOR_ATTEMPTS:
                 continue
@@ -1690,6 +1758,12 @@ class MonitorRuntime:
                 if self.config.fencing:
                     self.graph.mark_obsolete(attempt.attempt_id)
                 self._cancel_attempt_locked(attempt.attempt_id)
+                if self.config.fencing and self.config.invalidation:
+                    for ref in self.graph.produced_by.get(attempt.attempt_id, ()):
+                        ev = self.graph.get(ref)
+                        if ev is not None and ev.verification_status == EvidenceStatus.PROVISIONAL:
+                            self.graph.set_status(ref, EvidenceStatus.INVALID)
+                            dropped_claims.append(ref.claim_id)
         self.graph.mark_plan(revised.version, revised.task_ids())
         self.graph.record("plan_revised", message.attempt_id, {
             "version": revised.version,
@@ -1705,6 +1779,7 @@ class MonitorRuntime:
                 item.discharged_at = self.graph.clock()[0] - (self.graph.origin or (0.0, 0.0))[0]
                 item.reason = "moot"
                 self.record("obligation_moot", self.recovery_id, {"claim_id": item.claim_id, "version": item.failed_version})
+        return dropped_claims
 
     async def _handle_cancel(self, message: CancellationAcknowledged) -> _Handled:
         async with self.lock:
@@ -1714,7 +1789,34 @@ class MonitorRuntime:
                 self.graph.obsolete_attempts.add(attempt.attempt_id)
             self._cancel_event(message.attempt_id).set()
             self.graph.record("cancellation_acknowledged", message.attempt_id, {})
-            return _Handled({"accepted": True}, ["progress"])
+            action_keys = [
+                f"action:{aid}"
+                for aid, act in self.actions.items()
+                if act.proposing_attempt == message.attempt_id
+            ]
+            return _Handled({"accepted": True}, ["progress", *action_keys])
+
+    def has_pending_work_locked(self) -> bool:
+        if not self.queue.empty():
+            return True
+        if any(not task.done() for task in self._background):
+            return True
+        if self.recovery_lock.locked():
+            return True
+        if any(item.open and not item.handled for item in self.obligations.values()):
+            return True
+        if any(
+            item.verification_status == EvidenceStatus.PROVISIONAL
+            and (not self.config.fencing or item.producer_attempt not in self.graph.obsolete_attempts)
+            for item in self.graph.evidence.values()
+        ):
+            return True
+        if any(
+            act.approval_status == ApprovalStatus.PENDING
+            for act in self.actions.values()
+        ):
+            return True
+        return False
 
     def _action_keys_locked(self, refs: tuple[EvidenceRef, ...]) -> list[str]:
         if self.obligations:
@@ -1738,7 +1840,16 @@ class MonitorRuntime:
                 and attempt.attempt_id not in self.graph.obsolete_attempts
                 for attempt in self.graph.attempts.values()
             )
-        return all(self._allowed_locked(claim_id, verified_only=False) is not None for claim_id in node.writes)
+        if not (self.config.fencing and self.config.invalidation):
+            return all(self._allowed_locked(claim_id, verified_only=False) is not None for claim_id in node.writes)
+        return all(
+            any(
+                item.verification_status not in DEAD_STATUSES
+                and item.producer_attempt not in self.graph.obsolete_attempts
+                for item in self.graph.versions(claim_id)
+            )
+            for claim_id in node.writes
+        )
 
     def task_output_verified(self, task_id: str) -> bool:
         """Call while holding the monitor lock. True once every write of the task has a verified live version."""

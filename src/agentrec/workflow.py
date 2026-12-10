@@ -12,6 +12,7 @@ effects are always recorded.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 from typing import Any
 
 from . import agents
@@ -102,7 +103,7 @@ def run_agents(ctx: RunContext) -> None:
 
 
 def _run_agents(ctx: RunContext) -> None:
-    """Travel booking or the coding team."""
+    """Travel booking, incident response, graph, or the coding team."""
     kind = ctx.task.get("kind")
     if kind == "coding":
         from .coding import CodingWorkflow
@@ -111,6 +112,14 @@ def _run_agents(ctx: RunContext) -> None:
     elif kind == "graph":
         from .graphs import GraphWorkflow
         GraphWorkflow().run(ctx)
+    elif kind == "incident":
+        from .branching import IncidentWorkflow
+
+        IncidentWorkflow().run(ctx)
+    elif kind == "ecommerce":
+        from .branching import EcommerceWorkflow
+
+        EcommerceWorkflow().run(ctx)
     else:
         TravelWorkflow().run(ctx)
 
@@ -272,11 +281,12 @@ class TravelWorkflow:
         findings: dict[str, Any],
     ) -> None:
         key = f"exec:{index}"
-        fingerprint = agents.dumps(item)
+        fingerprint = json.dumps(item, sort_keys=True, separators=(",", ":"))
         if self._reuse(ctx, key, "executor", [task_art, plan_id], fingerprint) is not None:
             return
         before = ctx.llm.usage.copy()
-        planned_action = item.get("action") if isinstance(item, dict) else None
+        raw_planned = item.get("action") if isinstance(item, dict) else None
+        planned_action = raw_planned if isinstance(raw_planned, str) else None
         step = ctx.prov.add_step(key, "executor", fingerprint=fingerprint, action=planned_action)
         ctx.prov.add_input(task_art, step)
         ctx.prov.add_input(plan_id, step)
@@ -302,7 +312,7 @@ class TravelWorkflow:
                     f"{key}/call{it}", {"action": action, "args": args}, producer=step, **_fault_kwargs(ctx, True)
                 )
             ok, reason = True, ""
-            if action in EXEC_TOOLS or (action == "cancel_booking" and ctx.task.get("authorization_policy")):
+            if isinstance(action, str) and (action in EXEC_TOOLS or (action == "cancel_booking" and ctx.task.get("authorization_policy"))):
                 call = {"action": action, "args": args}
                 ok, reason = self._check(ctx, "action", {"findings": findings, "current_step": item}, call)
             policy_event = None

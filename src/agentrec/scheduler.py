@@ -93,6 +93,14 @@ class Scheduler:
             self._reap()
             async with self.monitor.lock:
                 quiet = self.monitor.settled and not self.tasks
+                if not quiet and not self.tasks and self.monitor.release_rule is None:
+                    version = self.monitor.plan.version
+                    all_launched = all(
+                        (version, node.task_id) in self.launched or node.task_id in self.monitor.carried_forward
+                        for node in self.monitor.plan.task_nodes
+                    )
+                    if all_launched and not self._barrier_locked() and not self.monitor.has_pending_work_locked():
+                        quiet = True
             if quiet:
                 self.monitor.quiescent.set()
                 return
@@ -213,7 +221,11 @@ async def run_mock(
     node: TaskNode,
     *,
     producers: dict[str, Callable[..., dict[str, Any]]],
-    actions: dict[str, Callable[[dict[str, Any]], dict[str, Any]]],
+    actions: dict[
+        str,
+        Callable[[dict[str, Any]], dict[str, Any]]
+        | tuple[str, Callable[[dict[str, Any]], dict[str, Any]]],
+    ],
     clock: OverlapClock,
     holds: Holds,
 ) -> None:
@@ -249,12 +261,18 @@ async def run_mock(
         action_for = actions.get(node.task_id)
         if action_for is None and ":" in node.task_id:
             action_for = actions.get(node.task_id.rsplit(":", 1)[0])
+        if action_for is None:
+            action_for = actions.get(node.agent_id)
         if action_for is not None and not monitor.is_cancelled(attempt.attempt_id):
+            if isinstance(action_for, tuple):
+                tool_name, args_fn = action_for
+            else:
+                tool_name, args_fn = "book_flight", action_for
             await monitor.submit(ActionProposed(
                 attempt_id=attempt.attempt_id,
                 action_id=f"action:{attempt.attempt_id}",
-                tool="book_flight",
-                arguments=action_for(snapshot),
+                tool=tool_name,
+                arguments=args_fn(snapshot),
                 evidence_versions=tuple(account.consumed),
                 task_id=node.task_id,
                 plan_version=attempt.plan_version,
