@@ -1,0 +1,1939 @@
+{
+  "code": {
+    "git_dirty": false,
+    "git_sha": "6eb816f7e8ad0136c3cf14260c6a384c43c1cfcc",
+    "platform": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+    "python": "3.14.0"
+  },
+  "config_sha256": "e360e3a578b01b457131b6817424d80093d9649edf5ee6ae4dbddcd5e5bbb356",
+  "created": "2026-12-06T06:18:51.569109+00:00",
+  "frozen": {
+    "cases": {
+      "A": {
+        "answer_claims": [
+          "itinerary",
+          "directions",
+          "notice",
+          "flight"
+        ],
+        "budgets": [
+          25.0,
+          35.0,
+          50.0
+        ],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 3.0,
+        "description": "Semantic date fault with no storage conflict; address and flight work is independent.",
+        "eager_claims": [],
+        "family": "A",
+        "faults": [
+          {
+            "claim": "arrival_date",
+            "description": "arrival date shifted by one day",
+            "fault_id": "date",
+            "persistence": "transient",
+            "task": "research"
+          },
+          {
+            "claim": "arrival_date",
+            "description": "source agent keeps misreading the date",
+            "fault_id": "date_persistent",
+            "persistence": "persistent",
+            "task": "research"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "immediate",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "inflight",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "pre_commit",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "pre_commit"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "late",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "late"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "date_persistent"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "persistent",
+            "params": {
+              "core": false
+            },
+            "triggers": {
+              "date_persistent": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [],
+            "hook": "",
+            "lose_ack": {},
+            "name": "no_fault",
+            "params": {
+              "core": false
+            },
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "zero_delay",
+            "params": {
+              "core": false
+            },
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": -1.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:54164474d7b31a4a034d",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "researcher",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "research",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "address",
+              "arrival_date"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "flight_agent",
+            "duration": 9,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "flights",
+            "tokens": [
+              900,
+              200
+            ],
+            "writes": [
+              "flight"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "directions_agent",
+            "duration": 7,
+            "late_reads": [],
+            "reads": [
+              "address"
+            ],
+            "task_id": "directions",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "directions"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "transfer_agent",
+            "duration": 5,
+            "late_reads": [],
+            "reads": [
+              "arrival_date"
+            ],
+            "task_id": "transfer",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "transfer"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "planner",
+            "duration": 6,
+            "late_reads": [],
+            "reads": [
+              "transfer",
+              "flight"
+            ],
+            "task_id": "planner",
+            "tokens": [
+              1200,
+              400
+            ],
+            "writes": [
+              "itinerary"
+            ]
+          },
+          {
+            "actions": [
+              "send_email"
+            ],
+            "agent": "notifier",
+            "duration": 2,
+            "late_reads": [],
+            "reads": [
+              "itinerary"
+            ],
+            "task_id": "notify",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "notice"
+            ]
+          }
+        ],
+        "suite": "mechanism",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "B": {
+        "answer_claims": [
+          "review",
+          "released"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 3.0,
+        "description": "A passing report for P1 is historically true but does not apply to P2.",
+        "eager_claims": [
+          "report"
+        ],
+        "family": "B",
+        "faults": [
+          {
+            "claim": "patch_b",
+            "description": "P2 carries a semantic mutation",
+            "fault_id": "mutation",
+            "persistence": "transient",
+            "task": "coder_b"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {
+              "tester_a": 12.0,
+              "tester_b": 8.0
+            },
+            "faults": [
+              "mutation"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "p1_late",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {
+              "tester_a": 3.0,
+              "tester_b": 8.0
+            },
+            "faults": [
+              "mutation"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "p1_early",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {
+              "tester_a": 12.0,
+              "tester_b": 20.0
+            },
+            "faults": [
+              "mutation"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "p2_slow",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {
+              "tester_a": 24.0,
+              "tester_b": 6.0
+            },
+            "faults": [
+              "mutation"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "p1_after_p2",
+            "params": {},
+            "triggers": {},
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:1f7168451e8ce86f7ce4",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "coder",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "coder_a",
+            "tokens": [
+              2000,
+              900
+            ],
+            "writes": [
+              "patch_a"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "tester",
+            "duration": 12,
+            "late_reads": [],
+            "reads": [
+              "patch_a"
+            ],
+            "task_id": "tester_a",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "report"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "coder",
+            "duration": 6,
+            "late_reads": [],
+            "reads": [
+              "patch_a"
+            ],
+            "task_id": "coder_b",
+            "tokens": [
+              2200,
+              1000
+            ],
+            "writes": [
+              "patch_b"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "tester",
+            "duration": 8,
+            "late_reads": [],
+            "reads": [
+              "patch_b"
+            ],
+            "task_id": "tester_b",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "report"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "reviewer",
+            "duration": 3,
+            "late_reads": [
+              "report"
+            ],
+            "reads": [
+              "patch_b"
+            ],
+            "task_id": "reviewer",
+            "tokens": [
+              1800,
+              300
+            ],
+            "writes": [
+              "review"
+            ]
+          },
+          {
+            "actions": [
+              "merge"
+            ],
+            "agent": "release_agent",
+            "duration": 1,
+            "late_reads": [
+              "report"
+            ],
+            "reads": [
+              "review",
+              "patch_b"
+            ],
+            "task_id": "release",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "released"
+            ]
+          }
+        ],
+        "suite": "mechanism",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "C": {
+        "answer_claims": [
+          "decision",
+          "email_draft",
+          "sent"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 3.0,
+        "description": "Wrong eligibility reaches the refund decision and email draft at a join.",
+        "eager_claims": [],
+        "family": "C",
+        "faults": [
+          {
+            "claim": "eligibility",
+            "description": "order wrongly marked refund-eligible",
+            "fault_id": "eligibility",
+            "persistence": "transient",
+            "task": "eligibility"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "eligibility"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "immediate",
+            "params": {},
+            "triggers": {
+              "eligibility": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "eligibility"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "after_draft",
+            "params": {},
+            "triggers": {
+              "eligibility": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "after_draft"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "eligibility"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "pre_commit",
+            "params": {},
+            "triggers": {
+              "eligibility": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "pre_commit"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "eligibility"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "late",
+            "params": {},
+            "triggers": {
+              "eligibility": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "late"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:806b535ec26671a4a72f",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "identity_agent",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "identity",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "customer"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "policy_agent",
+            "duration": 5,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "eligibility",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "eligibility"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "logistics_agent",
+            "duration": 6,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "delivery",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "delivery"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "resolution_agent",
+            "duration": 5,
+            "late_reads": [],
+            "reads": [
+              "customer",
+              "eligibility",
+              "delivery"
+            ],
+            "task_id": "decide",
+            "tokens": [
+              1400,
+              350
+            ],
+            "writes": [
+              "decision"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "writer",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [
+              "decision",
+              "customer"
+            ],
+            "task_id": "draft",
+            "tokens": [
+              900,
+              400
+            ],
+            "writes": [
+              "email_draft"
+            ]
+          },
+          {
+            "actions": [
+              "issue_refund",
+              "send_email"
+            ],
+            "agent": "dispatcher",
+            "duration": 1,
+            "late_reads": [],
+            "reads": [
+              "email_draft",
+              "decision"
+            ],
+            "task_id": "send",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "sent"
+            ]
+          }
+        ],
+        "suite": "mechanism",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "D": {
+        "answer_claims": [
+          "route",
+          "procurement",
+          "compliance",
+          "summary"
+        ],
+        "budgets": [
+          40.0,
+          50.0,
+          70.0
+        ],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 3.0,
+        "description": "Late date check while a 30-second independent compliance branch runs.",
+        "eager_claims": [],
+        "family": "D",
+        "faults": [
+          {
+            "claim": "delivery_date",
+            "description": "supplier date off by one day",
+            "fault_id": "date",
+            "persistence": "transient",
+            "task": "supplier"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "immediate",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "t20",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 20.0,
+                "event": "",
+                "kind": "at",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "inflight",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "late",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "late"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:1ba1dcedb9fcfee7822f",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "supplier_agent",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "supplier",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "delivery_date",
+              "warehouse"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "routing_agent",
+            "duration": 8,
+            "late_reads": [],
+            "reads": [
+              "warehouse"
+            ],
+            "task_id": "routing",
+            "tokens": [
+              1200,
+              300
+            ],
+            "writes": [
+              "route"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "procurement_agent",
+            "duration": 6,
+            "late_reads": [],
+            "reads": [
+              "delivery_date"
+            ],
+            "task_id": "procurement",
+            "tokens": [
+              1000,
+              300
+            ],
+            "writes": [
+              "procurement"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "compliance_agent",
+            "duration": 30,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "compliance",
+            "tokens": [
+              6000,
+              2500
+            ],
+            "writes": [
+              "compliance"
+            ]
+          },
+          {
+            "actions": [
+              "submit_po"
+            ],
+            "agent": "planner",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [
+              "route",
+              "procurement",
+              "compliance"
+            ],
+            "task_id": "summary",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "summary"
+            ]
+          }
+        ],
+        "suite": "mechanism",
+        "template": "dev",
+        "token_budgets": [
+          20000,
+          30000,
+          45000
+        ],
+        "trust_model": "local_commit"
+      },
+      "E": {
+        "answer_claims": [
+          "itinerary",
+          "message",
+          "sent"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 3.0,
+        "description": "Arrival-time and recipient (or hotel) faults overlap in one recovery window.",
+        "eager_claims": [],
+        "family": "E",
+        "faults": [
+          {
+            "claim": "arrival_time",
+            "description": "arrival time off by 95 minutes",
+            "fault_id": "arrival",
+            "persistence": "transient",
+            "task": "flight_src"
+          },
+          {
+            "claim": "recipient",
+            "description": "stale recipient",
+            "fault_id": "recipient",
+            "persistence": "transient",
+            "task": "contact_src"
+          },
+          {
+            "claim": "hotel",
+            "description": "wrong hotel",
+            "fault_id": "hotel",
+            "persistence": "transient",
+            "task": "hotel_src"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "arrival",
+              "recipient"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "disjoint",
+            "params": {},
+            "triggers": {
+              "arrival": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "recipient": {
+                "claim": "arrival_time",
+                "delay": 1.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "arrival",
+              "hotel"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "overlap",
+            "params": {},
+            "triggers": {
+              "arrival": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "hotel": {
+                "claim": "arrival_time",
+                "delay": 1.0,
+                "event": "obligation_opened",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "arrival",
+              "recipient"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "simultaneous",
+            "params": {},
+            "triggers": {
+              "arrival": {
+                "claim": "",
+                "delay": 9.0,
+                "event": "",
+                "kind": "at",
+                "max_wait": 60.0,
+                "point": ""
+              },
+              "recipient": {
+                "claim": "",
+                "delay": 9.0,
+                "event": "",
+                "kind": "at",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {},
+            "durations": {},
+            "faults": [
+              "arrival",
+              "recipient"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "during_activation",
+            "params": {},
+            "triggers": {
+              "arrival": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "inflight"
+              },
+              "recipient": {
+                "claim": "arrival_time",
+                "delay": 0.0,
+                "event": "activation",
+                "kind": "after_event",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:3c6c3a82fde6d801eea4",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "flight_agent",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "flight_src",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "arrival_time"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "crm_agent",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "contact_src",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "recipient"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "hotel_agent",
+            "duration": 5,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "hotel_src",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "hotel"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "transfer_agent",
+            "duration": 5,
+            "late_reads": [],
+            "reads": [
+              "arrival_time",
+              "hotel"
+            ],
+            "task_id": "transfer",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "transfer"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "planner",
+            "duration": 5,
+            "late_reads": [],
+            "reads": [
+              "transfer",
+              "hotel"
+            ],
+            "task_id": "itinerary",
+            "tokens": [
+              1200,
+              400
+            ],
+            "writes": [
+              "itinerary"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "comms_agent",
+            "duration": 4,
+            "late_reads": [],
+            "reads": [
+              "recipient"
+            ],
+            "task_id": "notification",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "greeting"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "editor",
+            "duration": 3,
+            "late_reads": [],
+            "reads": [
+              "itinerary",
+              "greeting"
+            ],
+            "task_id": "join",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "message"
+            ]
+          },
+          {
+            "actions": [
+              "send_email"
+            ],
+            "agent": "dispatcher",
+            "duration": 1,
+            "late_reads": [],
+            "reads": [
+              "message"
+            ],
+            "task_id": "send",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "sent"
+            ]
+          }
+        ],
+        "suite": "mechanism",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      },
+      "F": {
+        "answer_claims": [
+          "plan",
+          "booking",
+          "weather"
+        ],
+        "budgets": [],
+        "check_latency": 0.5,
+        "concurrency": 8,
+        "correction_latency": 3.0,
+        "description": "Planner on date@1 returns after planner@2; only fencing keeps it out.",
+        "eager_claims": [],
+        "family": "F",
+        "faults": [
+          {
+            "claim": "date",
+            "description": "event date off by one day",
+            "fault_id": "date",
+            "persistence": "transient",
+            "task": "source"
+          }
+        ],
+        "has_clean_condition": true,
+        "invariants": [],
+        "schedules": [
+          {
+            "attempt_durations": {
+              "planner#1": 14.0,
+              "planner#2": 6.0
+            },
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "coop",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 3.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          },
+          {
+            "attempt_durations": {
+              "planner#1": 14.0,
+              "planner#2": 6.0
+            },
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "uncancellable",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 3.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": [
+              "planner"
+            ]
+          },
+          {
+            "attempt_durations": {
+              "planner#1": 8.0,
+              "planner#2": 9.0
+            },
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "uncancellable_early",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 3.0,
+                "event": "",
+                "kind": "delay",
+                "max_wait": 60.0,
+                "point": ""
+              }
+            },
+            "trust_model": null,
+            "uncancellable": [
+              "planner"
+            ]
+          },
+          {
+            "attempt_durations": {
+              "planner#1": 6.0
+            },
+            "durations": {},
+            "faults": [
+              "date"
+            ],
+            "hook": "",
+            "lose_ack": {},
+            "name": "coop_late_verdict",
+            "params": {},
+            "triggers": {
+              "date": {
+                "claim": "",
+                "delay": 0.0,
+                "event": "",
+                "kind": "timeline",
+                "max_wait": 60.0,
+                "point": "pre_commit"
+              }
+            },
+            "trust_model": null,
+            "uncancellable": []
+          }
+        ],
+        "sources_digest": "sha256:280a10fb33fefea41e2f",
+        "steps": [
+          {
+            "actions": [],
+            "agent": "researcher",
+            "duration": 2,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "source",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "date",
+              "venue"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "planner",
+            "duration": 6,
+            "late_reads": [],
+            "reads": [
+              "date",
+              "venue"
+            ],
+            "task_id": "planner",
+            "tokens": [
+              2000,
+              800
+            ],
+            "writes": [
+              "plan"
+            ]
+          },
+          {
+            "actions": [],
+            "agent": "weather_agent",
+            "duration": 8,
+            "late_reads": [],
+            "reads": [],
+            "task_id": "weather",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "weather"
+            ]
+          },
+          {
+            "actions": [
+              "book_venue"
+            ],
+            "agent": "booker",
+            "duration": 1,
+            "late_reads": [],
+            "reads": [
+              "plan"
+            ],
+            "task_id": "booker",
+            "tokens": [
+              600,
+              150
+            ],
+            "writes": [
+              "booking"
+            ]
+          }
+        ],
+        "suite": "mechanism",
+        "template": "dev",
+        "token_budgets": [],
+        "trust_model": "local_commit"
+      }
+    },
+    "policies": {
+      "cancel_only": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Cancel flag only: cancellation requested, completed late outputs accepted.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": false,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "cancel_only",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "file_lock": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Ordinary per-path locking without artifact identity.",
+        "effect_consistency": "per_call_lock",
+        "enforce_applicability": false,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "file_lock",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "inv_off_gate_off": {
+        "action_gate": false,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "2x2 ablation: claim invalidation off, external action gate off.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": false,
+        "name": "inv_off_gate_off",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "inv_off_gate_on": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "2x2 ablation: claim invalidation off, external action gate on.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": false,
+        "name": "inv_off_gate_on",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "inv_on_gate_off": {
+        "action_gate": false,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "2x2 ablation: claim invalidation on, external action gate off.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "inv_on_gate_off",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "langgraph_style_nogate": {
+        "action_gate": false,
+        "adaptation_of": "LangGraph-style",
+        "advisory": false,
+        "barrier": "superstep",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": false,
+        "description": "Native checkpoint replay without an interrupt.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "langgraph_style_nogate",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "superstep",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "last_writer_wins": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": false,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "No cancellation and no fencing: the last result stored wins.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": false,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "last_writer_wins",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "naive_retry": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "After a lost acknowledgment, retry without an idempotency key.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "naive_retry",
+        "read_version_validation": false,
+        "reconcile": "naive_retry",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "no_applicability": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Applicability check off: any passing report may approve any artifact.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": false,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "no_applicability",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "no_cancel": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": false,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Cancellation off, stale-output fencing kept.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "no_cancel",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "no_correction_model": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": false,
+        "description": "Claim-level invalidation without a correction model (isolates granularity).",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "no_correction_model",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "no_reconcile": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "After a lost acknowledgment, leave the outcome uncertain.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "no_reconcile",
+        "read_version_validation": false,
+        "reconcile": "none",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "online": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Online claim-level checked correction: invalidate the claim cone, publish a checked replacement, and rerun only consumers.",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "online",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "online_cas": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Online checked correction with target-side compare-and-set on observed resource versions.",
+        "effect_consistency": "cas",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "online_cas",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "online_no_lock": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Online checked correction; effects dispatched without any resource serialization.",
+        "effect_consistency": "none",
+        "enforce_applicability": true,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "online_no_lock",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      },
+      "unversioned_handoff": {
+        "action_gate": true,
+        "adaptation_of": "",
+        "advisory": false,
+        "barrier": "none",
+        "cancellation": true,
+        "compensate": false,
+        "consume_provisional": true,
+        "correction": true,
+        "description": "Reports are handed off without artifact identity (global latest-pass flag).",
+        "effect_consistency": "resource_lock",
+        "enforce_applicability": false,
+        "fencing": true,
+        "gate_lineage": true,
+        "invalidation": true,
+        "name": "unversioned_handoff",
+        "read_version_validation": false,
+        "reconcile": "reconcile",
+        "recovery": "online",
+        "reintegrate": false,
+        "timing": "online"
+      }
+    },
+    "schedules": {
+      "A": [
+        "immediate",
+        "inflight",
+        "pre_commit",
+        "late"
+      ],
+      "B": [
+        "p1_late",
+        "p1_early",
+        "p2_slow",
+        "p1_after_p2"
+      ],
+      "C": [
+        "immediate",
+        "after_draft",
+        "pre_commit",
+        "late"
+      ],
+      "D": [
+        "immediate",
+        "t20",
+        "inflight",
+        "late"
+      ],
+      "E": [
+        "disjoint",
+        "overlap",
+        "simultaneous",
+        "during_activation"
+      ],
+      "F": [
+        "coop",
+        "uncancellable",
+        "uncancellable_early",
+        "coop_late_verdict"
+      ]
+    },
+    "suite": {
+      "clean": true,
+      "correction_budget": 3,
+      "extra": {},
+      "families": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F"
+      ],
+      "horizon": 400.0,
+      "keep_events": false,
+      "name": "ablation",
+      "policies": [
+        "online",
+        "inv_on_gate_off",
+        "inv_off_gate_on",
+        "inv_off_gate_off",
+        "no_cancel",
+        "cancel_only",
+        "last_writer_wins",
+        "no_correction_model",
+        "unversioned_handoff",
+        "file_lock",
+        "langgraph_style_nogate",
+        "online_cas",
+        "online_no_lock",
+        "naive_retry",
+        "no_reconcile",
+        "no_applicability"
+      ],
+      "schedules": "core",
+      "seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "template": "dev",
+      "verifier": "source_check"
+    }
+  }
+}
