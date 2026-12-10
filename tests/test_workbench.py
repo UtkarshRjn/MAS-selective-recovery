@@ -38,6 +38,17 @@ def test_parse_reply_takes_the_last_keyword_even_after_prose() -> None:
     assert parse_reply('CALL {"tool": "x", "arguments": {}}\nANSWER {"a": 1}') == ("ANSWER", {"a": 1})
 
 
+def test_parse_reply_ignores_keywords_inside_the_payload() -> None:
+    actions = [
+        {"tool": "email.send_email", "arguments": {"body": "please CALL me"}},
+        {"tool": "calendar.create_event", "arguments": {"name": "ANSWER {x}"}},
+    ]
+    assert parse_reply("ANSWER " + json.dumps(actions)) == ("ANSWER", actions)
+    call = {"tool": "x", "arguments": {"q": "who will ANSWER [1]"}}
+    assert parse_reply("thinking\nCALL " + json.dumps(call)) == ("CALL", call)
+    assert parse_reply('Final: ANSWER {"a": 1}') == ("ANSWER", {"a": 1})
+
+
 def test_act_dispatches_every_planned_call_of_a_tool() -> None:
     plan = {"plan": {"actions": [
         {"tool": "email.send_email", "arguments": {"recipient": "a"}},

@@ -88,11 +88,17 @@ class ReferenceAgent:
 
 _JSON = re.compile(r"\{.*\}|\[.*\]", re.S)
 _KEYWORD = re.compile(r"\b(ANSWER|CALL)\b")
+# JSON strings cannot hold a raw newline, so a keyword that starts a line is never inside a payload.
+_LINE_KEYWORD = re.compile(r"^\s*(ANSWER|CALL)\b", re.M)
 
 
 def parse_reply(text: str) -> tuple[str, Any] | None:
-    """`CALL {...}` or `ANSWER {...}` / `ANSWER [...]`; the last keyword followed by valid JSON wins."""
-    for keyword in reversed(list(_KEYWORD.finditer(text))):
+    """`CALL {...}` or `ANSWER {...}` / `ANSWER [...]`; the last keyword followed by valid JSON wins.
+
+    Keywords that start a line are tried first, then keywords anywhere.
+    """
+    candidates = [*reversed(list(_LINE_KEYWORD.finditer(text))), *reversed(list(_KEYWORD.finditer(text)))]
+    for keyword in candidates:
         match = _JSON.search(text[keyword.end():])
         if match is None:
             continue
