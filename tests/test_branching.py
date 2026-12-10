@@ -1050,3 +1050,50 @@ def test_server_llm_async_pacing_truncated_json_and_http200_error_retry(monkeypa
     assert seq["n"] == 3
     assert llm2.recorded_calls[-1]["usage"]["calls"] == 2
     assert llm2.recorded_calls[-1]["usage"]["completion_tokens"] == 780
+
+
+def test_review_regressions_trusted_resource_and_concurrent_achat_usage():
+    import asyncio
+    import httpx
+    from agentrec.llm import ServerLLM
+    from agentrec.world import trusted_resource
+
+    assert trusted_resource("http://localhost/approved/") is True
+    assert trusted_resource("http://localhost/approved") is False
+    assert trusted_resource("http://localhost/approved/../secret") is False
+
+    # Overlapping achat() calls must record isolated per-call usage, not shared totals.
+    async def overlap_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        tag = body["messages"][0]["content"]
+        if tag == "slow":
+            await asyncio.sleep(0.05)
+            return httpx.Response(200, json={
+                "choices": [{"message": {"content": "{\"id\": \"slow\"}"}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 40},
+            })
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": "{\"id\": \"fast\"}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 7},
+        })
+
+    llm = ServerLLM(base_url="https://example.test/v1")
+    llm.async_client = httpx.AsyncClient(base_url="https://example.test/v1", transport=httpx.MockTransport(overlap_handler))
+
+    async def _run():
+        try:
+            return await asyncio.gather(
+                llm.achat("slow", [{"role": "user", "content": "slow"}]),
+                llm.achat("fast", [{"role": "user", "content": "fast"}]),
+            )
+        finally:
+            await llm.async_client.aclose()
+
+    asyncio.run(_run())
+    by_agent = {rec["agent"]: rec["usage"] for rec in llm.recorded_calls}
+    assert by_agent["slow"]["calls"] == 1
+    assert by_agent["slow"]["prompt_tokens"] == 100
+    assert by_agent["slow"]["completion_tokens"] == 40
+    assert by_agent["fast"]["calls"] == 1
+    assert by_agent["fast"]["prompt_tokens"] == 11
+    assert by_agent["fast"]["completion_tokens"] == 7

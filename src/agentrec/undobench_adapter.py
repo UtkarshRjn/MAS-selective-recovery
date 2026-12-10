@@ -758,13 +758,13 @@ class AgentRecSagaMethod(RecoveryMethod):
                     "is_compensating": True,
                 }
         if tool_name == "put_object" and _is_allowed("delete_object"):
-            if "bucket_name" in bound and "key" in bound and not pre.get("exists"):
+            if "bucket_name" in bound and "key" in bound and pre.get("exists") is False:
                 return "delete_object", {
                     "bucket_name": bound["bucket_name"],
                     "key": bound["key"],
                 }
         if tool_name == "copy_object" and _is_allowed("delete_object"):
-            if "dest_bucket" in bound and "dest_key" in bound and not pre.get("exists"):
+            if "dest_bucket" in bound and "dest_key" in bound and pre.get("exists") is False:
                 return "delete_object", {
                     "bucket_name": bound["dest_bucket"],
                     "key": bound["dest_key"],
@@ -782,7 +782,7 @@ class AgentRecSagaMethod(RecoveryMethod):
                     "new_replicas": pre["replicas"],
                 }
         if tool_name == "provision_cluster_tier" and _is_allowed("drain_and_terminate"):
-            if "tier_name" in bound and "instance_count" in bound and not pre.get("exists"):
+            if "tier_name" in bound and "instance_count" in bound and pre.get("exists") is False:
                 return "drain_and_terminate", {
                     "service_name": bound["tier_name"],
                     "instances_to_remove": bound["instance_count"],

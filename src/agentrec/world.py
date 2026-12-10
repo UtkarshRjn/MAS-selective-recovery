@@ -147,4 +147,5 @@ def trusted_resource(uri: str) -> bool:
     decoded = unquote(parsed.path or "")
     if ".." in decoded.split("/"):
         return False
-    return posixpath.normpath(decoded).startswith("/approved/")
+    norm = posixpath.normpath(decoded)
+    return (norm == "/approved" and decoded.endswith("/")) or norm.startswith("/approved/")

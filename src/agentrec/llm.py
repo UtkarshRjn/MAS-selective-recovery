@@ -259,11 +259,10 @@ class ServerLLM:
         return self._consume(resp.json(), t0)[0]
 
     def chat(self, agent: str, messages: Messages) -> dict[str, Any]:
-        before = self.usage.copy()
         body = self._body(messages, json_mode=True, max_tokens=None)
         t0 = time.perf_counter()
         resp = self._post(body)
-        raw, _usage = self._consume(resp.json(), t0)
+        raw, call_usage = self._consume(resp.json(), t0)
         finish_reason = self._last_finish_reason
         null_len = self._last_content_was_null and finish_reason == "length"
         result = {} if null_len else parse_json_object(raw)
@@ -271,7 +270,13 @@ class ServerLLM:
             retry_body = self._body(messages, json_mode=True, max_tokens=max(self.max_tokens * 4, 8192))
             t1 = time.perf_counter()
             resp2 = self._post(retry_body)
-            raw, _usage = self._consume(resp2.json(), t1)
+            raw, retry_usage = self._consume(resp2.json(), t1)
+            call_usage = {
+                "calls": call_usage["calls"] + retry_usage["calls"],
+                "prompt_tokens": call_usage["prompt_tokens"] + retry_usage["prompt_tokens"],
+                "completion_tokens": call_usage["completion_tokens"] + retry_usage["completion_tokens"],
+                "latency_s": round(call_usage["latency_s"] + retry_usage["latency_s"], 4),
+            }
             finish_reason = self._last_finish_reason
             null_len = self._last_content_was_null and finish_reason == "length"
             result = {} if null_len else parse_json_object(raw)
@@ -282,17 +287,16 @@ class ServerLLM:
             "messages": copy.deepcopy(messages),
             "raw_response": raw,
             "parsed_response": copy.deepcopy(result),
-            "usage": self.usage.since(before),
+            "usage": call_usage,
             "finish_reason": finish_reason,
         })
         return result
 
     async def achat(self, agent: str, messages: Messages) -> dict[str, Any]:
-        before = self.usage.copy()
         body = self._body(messages, json_mode=True, max_tokens=None)
         t0 = time.perf_counter()
         resp = await self._apost(body)
-        raw, _usage = self._consume(resp.json(), t0)
+        raw, call_usage = self._consume(resp.json(), t0)
         finish_reason = self._last_finish_reason
         null_len = self._last_content_was_null and finish_reason == "length"
         result = {} if null_len else parse_json_object(raw)
@@ -300,7 +304,13 @@ class ServerLLM:
             retry_body = self._body(messages, json_mode=True, max_tokens=max(self.max_tokens * 4, 8192))
             t1 = time.perf_counter()
             resp2 = await self._apost(retry_body)
-            raw, _usage = self._consume(resp2.json(), t1)
+            raw, retry_usage = self._consume(resp2.json(), t1)
+            call_usage = {
+                "calls": call_usage["calls"] + retry_usage["calls"],
+                "prompt_tokens": call_usage["prompt_tokens"] + retry_usage["prompt_tokens"],
+                "completion_tokens": call_usage["completion_tokens"] + retry_usage["completion_tokens"],
+                "latency_s": round(call_usage["latency_s"] + retry_usage["latency_s"], 4),
+            }
             finish_reason = self._last_finish_reason
             null_len = self._last_content_was_null and finish_reason == "length"
             result = {} if null_len else parse_json_object(raw)
@@ -311,7 +321,7 @@ class ServerLLM:
             "messages": copy.deepcopy(messages),
             "raw_response": raw,
             "parsed_response": copy.deepcopy(result),
-            "usage": self.usage.since(before),
+            "usage": call_usage,
             "finish_reason": finish_reason,
         })
         return result
