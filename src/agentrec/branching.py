@@ -652,6 +652,7 @@ async def _run_online_monitor_case(
         action_claims=action_claims,
         action_arg_checks=action_arg_checks,
     )
+    monitor.legacy_fault_switch = True
     monitor.graph_fault = fault
     monitor.defer_input_verification = True
     monitor.transport = transport

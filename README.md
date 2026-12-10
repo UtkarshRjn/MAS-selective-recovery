@@ -62,7 +62,20 @@ Each task/condition has one observation per model, at temperature 0 and seed 0, 
 
 Each task has 12 scheduled fault/stage combinations, so 10 tasks make 120 attempts. GPT-OSS confirmed 96 injections. Muse confirmed 95. Each model had 24 inapplicable attempts with no suitable target. These are excluded from recovery scores. Muse also had one faulty run with no saved state, so each recovery method skipped that row. Coarse's Muse score counts one API error as unsuccessful. Its cost row below uses the 94 reruns that finished with a cost record.
 
-Recovery scores include runs that already passed without recovery. A rescue rate still needs those 33 GPT-OSS failures, and the corresponding Muse failures, matched one by one. The two models do not have the same eligible set. Always-verify uses all 120 scheduled cases and is not ranked directly against the recovery fractions.
+Recovery scores include runs that already passed without recovery. Matching each faulty run with its recovery runs separates the two. [The pairing script](analysis/phase1_paired.py) rebuilds this table from the saved rows.
+
+| Paired outcome | GPT-OSS 120B | Muse Glimmer 30B |
+|---|---:|---:|
+| Failed without recovery | 33 of 96 | 38 of 95 |
+| Rescued by restart | 33/33 | 30/38 |
+| Rescued by suffix replay | 23/33 | 21/38 |
+| Rescued by coarse replay | 23/33 | 21/38 |
+| Correct runs broken by restart | 1/63 | 0/57 |
+| Correct runs broken by suffix or coarse replay | 0/63 | 0/57 |
+
+The whole gap between restart and selective replay is the stale-test-report fault. Restart rescued 10 of 10 of those cases on GPT-OSS and 9 of 10 on Muse. Suffix and coarse rescued none. On every other fault the three methods rescued the same cases. The difference in final correctness between restart and suffix is significant on both models (exact McNemar, p = 0.012 and p = 0.004). One Muse coarse rerun ended in an API error and is not counted as a regression.
+
+The two models do not have the same eligible set. Always-verify uses all 120 scheduled cases and is not ranked directly against the recovery fractions.
 
 #### Cost
 
@@ -198,6 +211,22 @@ uv run agentrec who-when download
 uv run agentrec who-when summary
 ```
 
+## Online monitor evaluation
+
+An extended evaluation tests the online claim-level monitor against restart, suffix replay, producer-level and claim-level selective recovery, verify-before, advisory repair, and adaptations of Atomix-, STORM-, LangGraph-, and AsynCodeBench-style recovery. Every policy uses the same tool gateway, checker, corrector, and detection timing. The evaluation has four parts:
+
+- a deterministic mechanism suite and a boundary suite;
+- two-fault motifs derived from ParaRecover;
+- a coding pilot derived from AsynCodeBench;
+- a stateful pilot derived from WorkBench.
+
+All four are new experimental conditions rather than official benchmark results. The [monitor evaluation guide](evals/monitor-evaluation.md) covers the frozen configurations, commands, and limitations.
+
+```bash
+uv run agentrec mechanism run --suite mechanism --seeds 10 --out runs/
+uv run agentrec mechanism summary runs/mechanism-dev-source_check
+```
+
 ## Repository guide
 
 | Location | Contents |
@@ -207,7 +236,11 @@ uv run agentrec who-when summary
 | [evals/mbpp-50.json](evals/mbpp-50.json) | Manifest for the 50 prepared coding tasks. |
 | [evals/README.md](evals/README.md) | Coding protocol, configuration, and run instructions. |
 | [evals/travel-and-external.md](evals/travel-and-external.md) | Travel, graph, and external benchmark instructions. |
+| [evals/monitor-evaluation.md](evals/monitor-evaluation.md) | Online monitor evaluation: suites, pilots, frozen configuration, and limitations. |
+| [src/agentrec/mechanism/](src/agentrec/mechanism/) | Mechanism and boundary cases, harness, statistics, and the frozen suite runner. |
+| [src/agentrec/codepilot/](src/agentrec/codepilot/), [workbench/](src/agentrec/workbench/), [pararecover/](src/agentrec/pararecover/) | AsynCodeBench, WorkBench, and ParaRecover adaptations. |
 | [artifacts/phase1/](artifacts/phase1/) | Committed Qwen results, traces, and source revisions. |
 | [analysis/phase1_tables.py](analysis/phase1_tables.py) | Rebuilds the Qwen tables from saved rows. |
+| [analysis/phase1_paired.py](analysis/phase1_paired.py) | Pairs each faulty coding run with its recovery runs: rescues, regressions, and exact McNemar tests. |
 | [docs/phase1_report.tex](docs/phase1_report.tex) | Report source. From `docs/`, run `pdflatex` twice. The figure is `monitor_compact.pdf`. |
 | [Phase 1 report (PDF)](docs/phase1_report.pdf) | Design, experiments, results, and limitations. |

@@ -20,7 +20,7 @@ from agentrec.contract import (
     transition_evidence,
 )
 from agentrec.faults import FAULTS_BY_NAME
-from agentrec.forward_recovery import decide_recovery, select_suspects
+from agentrec.forward_recovery import RecoveryDecision, decide_recovery, select_suspects
 from agentrec.llm import MockLLM, chat_async
 from agentrec.monitor_runtime import MonitorRuntime, Rejected
 from agentrec.online import attempt_rows, evidence_rows, initial_plan, run_case, run_comparison
@@ -909,3 +909,33 @@ def test_custom_action_scheduler_run_mock_tuple_and_verification_helpers():
     assert settled is True
     assert transport_count == 1
     assert tools == ["page_oncall"]
+
+
+def test_a_recovery_revision_rejected_by_the_plan_manager_closes_the_run():
+    async def scenario() -> tuple[bool, str | None, list[str]]:
+        node = TaskNode("t", "t", ("done",), (), ("claim:out",))
+        monitor = MonitorRuntime(Plan(1, (node,), (), ("done",)))
+        await monitor.start()
+        revision = PlanRevisionProposed(monitor.recovery_id, (), 1, (node,), (), (), (), ("done",), ("t",))
+        accepted = await monitor._recover(RecoveryDecision((), revision, restart=False, unresolved=False))
+        await monitor.stop()
+        return accepted, monitor.unresolved, [event.event_type for event in monitor.graph.events]
+
+    accepted, unresolved, events = asyncio.run(scenario())
+    assert accepted is True
+    assert unresolved is not None and "already exists" in unresolved
+    assert "revision_rejected" in events
+
+
+def test_a_stale_recovery_revision_is_retried_without_charging_the_budget():
+    async def scenario() -> tuple[bool, str | None]:
+        node = TaskNode("t", "t", ("done",), (), ("claim:out",))
+        monitor = MonitorRuntime(Plan(1, (node,), (), ("done",)))
+        await monitor.start()
+        stale = PlanRevisionProposed(monitor.recovery_id, (), 1, (), (), (), (), ("done",), ("t",))
+        monitor.plan = Plan(2, (node,), (), ("done",))
+        accepted = await monitor._recover(RecoveryDecision((), stale, restart=False, unresolved=False))
+        await monitor.stop()
+        return accepted, monitor.unresolved
+
+    assert asyncio.run(scenario()) == (False, None)

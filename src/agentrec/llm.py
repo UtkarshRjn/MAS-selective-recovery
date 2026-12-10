@@ -14,6 +14,8 @@ import httpx
 from .agents import Messages, read_field
 
 OBS_PREFIX = "OBSERVATION: "
+# Names a request that kept failing at the transport level; such runs are infrastructure errors.
+TRANSPORT_FAILURE = "model transport failure"
 
 
 @dataclass
@@ -209,7 +211,7 @@ class ServerLLM:
             await asyncio.sleep(delay)
         raise RuntimeError("unreachable")
 
-    def _consume(self, data: dict[str, Any], started: float) -> tuple[str, dict[str, float], str | None]:
+    def _consume(self, data: dict[str, Any], started: float) -> tuple[str, dict[str, float]]:
         if not isinstance(data, dict):
             raise RuntimeError(f"LLM API returned non-object payload: {type(data).__name__}")
         if "error" in data and not data.get("choices"):
@@ -225,19 +227,18 @@ class ServerLLM:
         self.usage.prompt_tokens += prompt_tokens
         self.usage.completion_tokens += completion_tokens
         self.usage.latency_s += elapsed
-        finish_reason = choices[0].get("finish_reason")
+        self._last_finish_reason = choices[0].get("finish_reason")
         message = choices[0]["message"]
-        content = message.get("content")
-        if content is None:
-            if finish_reason == "length":
-                raise RuntimeError("LLM API returned null content (finish_reason=length)")
-            content = ""
+        # Reasoning models can end a turn with content null (everything in reasoning_content).
+        raw_content = message.get("content")
+        self._last_content_was_null = raw_content is None
+        content = raw_content or ""
         return content, {
             "calls": 1,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
             "latency_s": round(elapsed, 4),
-        }, finish_reason
+        }
 
     def complete(self, messages: Messages, *, json_mode: bool = False, max_tokens: int | None = None) -> str:
         body = self._body(messages, json_mode=json_mode, max_tokens=max_tokens)
@@ -262,25 +263,20 @@ class ServerLLM:
         body = self._body(messages, json_mode=True, max_tokens=None)
         t0 = time.perf_counter()
         resp = self._post(body)
-        retry_needed = False
-        raw = ""
-        finish_reason: str | None = None
-        result: dict[str, Any] = {}
-        try:
-            raw, _usage, finish_reason = self._consume(resp.json(), t0)
-            result = parse_json_object(raw)
-            if finish_reason == "length" and "error" in result and self.max_tokens < 16384:
-                retry_needed = True
-        except RuntimeError as exc:
-            if "finish_reason=length" not in str(exc) or self.max_tokens >= 16384:
-                raise
-            retry_needed = True
-        if retry_needed:
+        raw, _usage = self._consume(resp.json(), t0)
+        finish_reason = self._last_finish_reason
+        null_len = self._last_content_was_null and finish_reason == "length"
+        result = {} if null_len else parse_json_object(raw)
+        if (null_len or (finish_reason == "length" and "error" in result)) and self.max_tokens < 16384:
             retry_body = self._body(messages, json_mode=True, max_tokens=max(self.max_tokens * 4, 8192))
             t1 = time.perf_counter()
             resp2 = self._post(retry_body)
-            raw, _usage, finish_reason = self._consume(resp2.json(), t1)
-            result = parse_json_object(raw)
+            raw, _usage = self._consume(resp2.json(), t1)
+            finish_reason = self._last_finish_reason
+            null_len = self._last_content_was_null and finish_reason == "length"
+            result = {} if null_len else parse_json_object(raw)
+        if null_len:
+            raise RuntimeError("LLM API returned null content (finish_reason=length)")
         self.recorded_calls.append({
             "agent": agent,
             "messages": copy.deepcopy(messages),
@@ -296,25 +292,20 @@ class ServerLLM:
         body = self._body(messages, json_mode=True, max_tokens=None)
         t0 = time.perf_counter()
         resp = await self._apost(body)
-        retry_needed = False
-        raw = ""
-        finish_reason: str | None = None
-        result: dict[str, Any] = {}
-        try:
-            raw, _usage, finish_reason = self._consume(resp.json(), t0)
-            result = parse_json_object(raw)
-            if finish_reason == "length" and "error" in result and self.max_tokens < 16384:
-                retry_needed = True
-        except RuntimeError as exc:
-            if "finish_reason=length" not in str(exc) or self.max_tokens >= 16384:
-                raise
-            retry_needed = True
-        if retry_needed:
+        raw, _usage = self._consume(resp.json(), t0)
+        finish_reason = self._last_finish_reason
+        null_len = self._last_content_was_null and finish_reason == "length"
+        result = {} if null_len else parse_json_object(raw)
+        if (null_len or (finish_reason == "length" and "error" in result)) and self.max_tokens < 16384:
             retry_body = self._body(messages, json_mode=True, max_tokens=max(self.max_tokens * 4, 8192))
             t1 = time.perf_counter()
             resp2 = await self._apost(retry_body)
-            raw, _usage, finish_reason = self._consume(resp2.json(), t1)
-            result = parse_json_object(raw)
+            raw, _usage = self._consume(resp2.json(), t1)
+            finish_reason = self._last_finish_reason
+            null_len = self._last_content_was_null and finish_reason == "length"
+            result = {} if null_len else parse_json_object(raw)
+        if null_len:
+            raise RuntimeError("LLM API returned null content (finish_reason=length)")
         self.recorded_calls.append({
             "agent": agent,
             "messages": copy.deepcopy(messages),
