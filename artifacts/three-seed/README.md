@@ -4,9 +4,9 @@ A shipping lookup returns two facts, the carrier and its price. If the price is 
 
 ## Results across workloads
 
-![Mean token use and safe completions for five recovery policies on coding and WorkBench](recovery-cost.png)
+![Safe completions and token cost relative to restart for five policies across all five workloads](recovery-cost.png)
 
-**Figure 1.** Bars show mean whole-run token use across three seeds, including unsuccessful runs. Counts show how many scheduled fault runs passed the final checks. Each panel has its own token scale. [Vector PDF for the report](recovery-cost.pdf)
+**Figure 1.** Each cell gives the number of safe completions out of all scheduled fault runs across three seeds. The percentage shows the change in mean whole-run tokens relative to restart on the same workload, including unsuccessful runs. Green indicates fewer tokens and orange indicates more. ParaRecover uses simulated token counts. [Vector PDF for the report](recovery-cost.pdf)
 
 Safe completions on scheduled fault cases, pooled across seeds 0, 1 and 2:
 
