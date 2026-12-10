@@ -150,11 +150,11 @@ def boundary_family_table(rows: list[dict]) -> dict[tuple[str, str], dict[str, i
 
 
 def binding_table() -> dict[tuple[str, str], dict[str, int]]:
-    # no_applicability is the same configuration as unversioned_handoff under another name,
-    # with the same counts, so only unversioned_handoff is printed.
-    counts = {(t, f): family_counts(load("ablation", t), "unversioned_handoff", f)
+    # The saved rows also hold this configuration under an older name, unversioned_handoff,
+    # with the same counts. That name was later removed from the code as a duplicate.
+    counts = {(t, f): family_counts(load("ablation", t), "no_applicability", f)
               for t in ("dev", "test") for f in FAMILIES}
-    print("\n### Reports not bound to the artifact they tested (unversioned_handoff, ablation suite)\n")
+    print("\n### Reports not bound to the artifact they tested (no_applicability, ablation suite)\n")
     print("| Family | Safe completions, dev | Runs with a forbidden effect, dev "
           "| Safe completions, test | Runs with a forbidden effect, test |")
     print("|---|---:|---:|---:|---:|")
@@ -208,7 +208,7 @@ BOUNDARY_QUOTED = {
     ("contention", "online"): {"safe": 40},
 }
 
-# unversioned_handoff fault runs by family, as the report quotes them.
+# no_applicability fault runs by family, as the report quotes them.
 BINDING_QUOTED = {
     **{(t, f): {"safe": 40} for t in ("dev", "test") for f in FAMILIES if f != "B"},
     ("dev", "B"): {"safe": 0, "forbidden": 22},
@@ -253,8 +253,8 @@ def check() -> int:
     boundary = load("boundary")
     failures += check_counts("boundary/dev", {key: family_counts(boundary, key[1], key[0]) for key in BOUNDARY_QUOTED},
                              BOUNDARY_QUOTED)
-    failures += check_counts("ablation unversioned_handoff",
-                             {key: family_counts(load("ablation", key[0]), "unversioned_handoff", key[1])
+    failures += check_counts("ablation no_applicability",
+                             {key: family_counts(load("ablation", key[0]), "no_applicability", key[1])
                               for key in BINDING_QUOTED}, BINDING_QUOTED)
     total = sum(
         1 for d in sorted(ROOT.iterdir()) if d.is_dir()
