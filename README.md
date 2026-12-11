@@ -31,7 +31,7 @@ The monitor records which version of each result a stage reads. When a result is
 
 ## Results
 
-Each policy faced **156 scheduled fault cases per model** across seeds 0, 1, and 2. These comprise 30 coding, 72 workplace, 12 incident-response or order, and 42 UndoBench cases. Safe completion requires both a correct task outcome and an acceptable history of tool actions. Tokens count the whole run, including recovery and unsuccessful trials.
+Each policy faced **156 scheduled fault cases per model** across three seeds. These comprise 30 coding, 72 workplace, 12 incident-response or order, and 42 UndoBench cases. Safe completion requires both a correct task outcome and an acceptable history of tool actions. Tokens count the whole run, including recovery and unsuccessful trials.
 
 | Policy | DeepSeek Flash safe / 156 | Mean tokens | Muse Glimmer safe / 156 | Mean tokens |
 |---|---:|---:|---:|---:|
