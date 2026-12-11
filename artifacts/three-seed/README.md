@@ -1,6 +1,6 @@
 # Three-seed recovery results
 
-Table 3 of the [final report](../../docs/recovery-study/report.pdf#page=5) compares five policies on the same 156 scheduled fault cases per model. Across seeds 0, 1, and 2, each policy faced 30 coding cases, 72 workplace cases, 12 incident-response or order-fulfillment cases, and 42 UndoBench cases. Safe completion requires both a correct final outcome and an acceptable history of tool actions.
+Table 3 of the [final report](../../docs/recovery-study/report.pdf#page=5) compares five policies on the same 156 scheduled fault cases per model. Across three seeds, each policy faced 30 coding cases, 72 workplace cases, 12 incident-response or order-fulfillment cases, and 42 UndoBench cases. Safe completion requires both a correct final outcome and an acceptable history of tool actions.
 
 Run the following from the repository root to reproduce the comparison from the saved results. It uses the Python standard library.
 
