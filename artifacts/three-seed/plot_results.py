@@ -48,5 +48,4 @@ ax.spines[:].set_visible(False)
 fig.text(.16, .963, "Safe completions and token cost across three seeds", fontsize=12, weight="bold")
 fig.text(.16, .035, "Top: passed / scheduled fault runs.   Below: mean token change vs. restart within each workload.", fontsize=8)
 
-for extension in ("pdf", "png"):
-    fig.savefig(ROOT / f"recovery-cost.{extension}", dpi=220, facecolor="white")
+fig.savefig(ROOT / "recovery-cost.png", dpi=220, facecolor="white")

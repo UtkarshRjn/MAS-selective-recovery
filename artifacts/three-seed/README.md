@@ -18,7 +18,7 @@ Each live model also has a compressed JSONL execution log with 1,458 entries mat
 
 ![Safe completions and token cost relative to restart for five policies across all five workloads](recovery-cost.png)
 
-**Figure 1.** Each cell gives the number of safe completions out of all scheduled fault runs across three seeds. The percentage shows the change in mean whole-run tokens relative to restart on the same workload, including unsuccessful runs. Green indicates fewer tokens and orange indicates more. ParaRecover uses simulated token counts. [Vector PDF for the report](recovery-cost.pdf)
+**Figure 1.** Each cell gives the number of safe completions out of all scheduled fault runs across three seeds. The percentage shows the change in mean whole-run tokens relative to restart on the same workload, including unsuccessful runs. Green indicates fewer tokens and orange indicates more. ParaRecover uses simulated token counts.
 
 Safe completions on scheduled fault cases, pooled across seeds 0, 1 and 2:
 
