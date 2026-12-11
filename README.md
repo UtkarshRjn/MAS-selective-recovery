@@ -2,7 +2,9 @@
 
 When one agent makes a mistake, other agents may already have used its answer. We study what a workflow should repeat once the faulty result is known, which earlier work it can safely keep, and what happens if an external action has already taken effect.
 
-[Final report (PDF)](docs/recovery-study/report.pdf) · [Three-seed results and experiment instructions](artifacts/three-seed/README.md) · [Phase 1 report (PDF)](docs/phase1_report.pdf)
+Across four live workloads, rerunning the agent that produced a faulty result and the steps that used it completed more tasks safely than full restart. It added **17 safe completions on DeepSeek and 12 on Muse**, out of 156 scheduled fault cases per model, while using fewer tokens on average. The choice mattered even after a task had partly succeeded. In a separate travel experiment, restarting after a file fault resent an already-delivered itinerary in **95 of 97 runs**. Replaying only the dependent steps sent no duplicates.
+
+[Final report (PDF)](docs/recovery-study/report.pdf) · [Phase 1 report (PDF)](docs/phase1_report.pdf)
 
 ## Workflows
 
@@ -29,7 +31,7 @@ The monitor records which version of each result a stage reads. When a result is
 
 ## Results
 
-Each policy faced **156 scheduled fault cases per model** across seeds 0, 1, and 2. These comprise 30 coding, 72 workplace, 12 incident-response or order, and 42 UndoBench cases. Safe completion requires both a correct task outcome and an acceptable history of tool actions. Tokens count the whole run, including recovery and unsuccessful trials.
+Each policy faced **156 scheduled fault cases per model** across three seeds. These comprise 30 coding, 72 workplace, 12 incident-response or order, and 42 UndoBench cases. Safe completion requires both a correct task outcome and an acceptable history of tool actions. Tokens count the whole run, including recovery and unsuccessful trials.
 
 | Policy | DeepSeek Flash safe / 156 | Mean tokens | Muse Glimmer safe / 156 | Mean tokens |
 |---|---:|---:|---:|---:|
@@ -60,7 +62,7 @@ uv run agentrec mechanism run --suite mechanism --seeds 1 --out runs/
 uv run agentrec mechanism summary runs/mechanism-dev-source_check
 ```
 
-For live experiments, the runner guide gives the exact code and dataset revisions, model settings, seed schedules, and commands for each workload. Set the endpoint and key in your environment. Coding also requires Docker. The original Qwen booking experiment uses a local llama.cpp server. [Live experiment commands](artifacts/three-seed/runners/README.md) · [Phase 1 coding setup](evals/README.md) · [Booking and graph experiments](evals/travel-and-external.md)
+For live experiments, the runner guide gives the exact code and dataset revisions, model settings, seed schedules, and commands for each workload. Set the endpoint and key in your environment. Coding also requires Docker. The original Qwen booking experiment uses a local llama.cpp server. [Saved results and logs](artifacts/three-seed/README.md) · [Live experiment commands](artifacts/three-seed/runners/README.md) · [Phase 1 coding setup](evals/README.md) · [Booking and graph experiments](evals/travel-and-external.md)
 
 ## Results and logs
 
@@ -70,7 +72,7 @@ For live experiments, the runner guide gives the exact code and dataset revision
 | Q2. Why check actions and invalidate dependent work? | [Mechanism results](artifacts/phase2/mechanism/README.md) include the saved rows and configurations for the gate, invalidation, shared-state and two-fault comparisons. |
 | Q3. How do policies compare across workloads? | [DeepSeek and ParaRecover rows](artifacts/three-seed/runs.csv), [Muse live rows](artifacts/three-seed/muse-live-runs.csv), and [tool-call and retry evidence](artifacts/three-seed/evidence/). ParaRecover costs are simulated. |
 | Q4. When does recovery come too late? | [Travel email outcome counts](artifacts/phase2/travel-email.csv) and [experiment code and commands at the measured revision](https://github.com/UtkarshRjn/MAS-selective-recovery/blob/8c0ec63441ed4fbc728fd467cc1f8e1041913db9/evals/residue.md). |
-| Q5. Does a wrong value survive agent handoffs? | [Summary chains](experiments/memory_corruption/studies/summary_chain_screen/README.md), [plan versus evidence](experiments/memory_corruption/studies/role_vs_truth/README.md), and [executor decisions](experiments/memory_corruption/studies/conflict_asking/README.md) report results for DeepSeek Flash and GLM Flash. |
+| Q5. What evidence survives an agent handoff? | [Muse graded rows and reproduction instructions](artifacts/phase2/handoff-muse/README.md) and [original handoff experiments](experiments/memory_corruption/README.md). Both DeepSeek and Muse retained the wrong flight ID at every tested depth. DeepSeek retained the correct ID in 63–71% of final summaries, and Muse in 0/24 at each depth. |
 
 The travel email table contains published aggregate counts. The original per-run email logs were unavailable for this submission. The pinned travel guide includes commands for running both timing conditions. Earlier branching results and the handoff studies have their own experiment records. [Branching experiments](artifacts/branching-openrouter/README.md) · [Handoff studies](experiments/memory_corruption/README.md)
 
