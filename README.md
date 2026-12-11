@@ -4,7 +4,7 @@ When one agent makes a mistake, other agents may already have used its answer. W
 
 Across four live workloads, rerunning the agent that produced a faulty result and the steps that used it completed more tasks safely than full restart. It added **17 safe completions on DeepSeek and 12 on Muse**, out of 156 scheduled fault cases per model, while using fewer tokens on average. The choice mattered even after a task had partly succeeded. In a separate travel experiment, restarting after a file fault resent an already-delivered itinerary in **95 of 97 runs**. Replaying only the dependent steps sent no duplicates.
 
-[Final report (PDF)](docs/recovery-study/report.pdf) · [Phase 1 report (PDF)](docs/phase1_report.pdf)
+[Phase 2 report (PDF)](docs/phase2_report.pdf) · [Phase 1 report (PDF)](docs/phase1_report.pdf)
 
 ## Workflows
 
@@ -19,7 +19,7 @@ These four workloads use live model calls. Separate experiments use deterministi
 
 ## Recovery methods
 
-The monitor records which version of each result a stage reads. When a result is flagged, the recovery policy selects what to repeat. Before a proposed action reaches a tool, the monitor checks its supporting results. Figures 1 and 2 in the report follow one refund request through these steps. [Final report, Section 3](docs/recovery-study/report.pdf#page=2)
+The monitor records which version of each result a stage reads. When a result is flagged, the recovery policy selects what to repeat. Before a proposed action reaches a tool, the monitor checks its supporting results. Figures 1 and 2 in the report follow one refund request through these steps. [Phase 2 report, Section 3](docs/phase2_report.pdf#page=2)
 
 | Policy | What happens after a fault |
 |---|---|
@@ -41,7 +41,7 @@ Each policy faced **156 scheduled fault cases per model** across three seeds. Th
 | Online | 137 | 10,844 | 138 | 6,751 |
 | Atomix-style | 139 | 7,301 | 141 | 5,782 |
 
-UndoBench accounts for 13 of the 17 additional safe completions for claim rerun over restart on DeepSeek, and all 12 on Muse. On the split-payout task, every policy could repeat a payment because the visible state omitted payout history. The report also gives elapsed time and independent work preserved. [Final report, Section 5](docs/recovery-study/report.pdf#page=5)
+UndoBench accounts for 13 of the 17 additional safe completions for claim rerun over restart on DeepSeek, and all 12 on Muse. On the split-payout task, every policy could repeat a payment because the visible state omitted payout history. The report also gives elapsed time and independent work preserved. [Phase 2 report, Section 5](docs/phase2_report.pdf#page=5)
 
 ## Setup and reproduction
 

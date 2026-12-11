@@ -16,4 +16,4 @@ uv run --locked --extra workbench python experiments/memory_corruption/run_muse_
 uv run --locked --extra workbench python experiments/memory_corruption/run_muse_q5.py --export "$PILOT_RUNTIME_DIR/rows.jsonl.gz"
 ```
 
-In the summary chains, every final summary retained the wrong flight ID and omitted the correct one (24/24 at each depth). In the separate executor experiment, Muse asked or held in 75/144 cases and took a wrong irreversible action in 36/144. Table 5 of the [final report](../../../docs/recovery-study/report.pdf) compares these results with DeepSeek.
+In the summary chains, every final summary retained the wrong flight ID and omitted the correct one (24/24 at each depth). In the separate executor experiment, Muse asked or held in 75/144 cases and took a wrong irreversible action in 36/144. Table 5 of the [Phase 2 report](../../../docs/phase2_report.pdf) compares these results with DeepSeek.
