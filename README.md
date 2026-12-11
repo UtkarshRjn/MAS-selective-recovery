@@ -2,7 +2,9 @@
 
 When one agent makes a mistake, other agents may already have used its answer. We study what a workflow should repeat once the faulty result is known, which earlier work it can safely keep, and what happens if an external action has already taken effect.
 
-[Final report (PDF)](docs/recovery-study/report.pdf) · [Three-seed results and experiment instructions](artifacts/three-seed/README.md) · [Phase 1 report (PDF)](docs/phase1_report.pdf)
+Across four live workloads, rerunning the agent that produced a faulty result and the steps that used it completed more tasks safely than full restart. It added **17 safe completions on DeepSeek and 12 on Muse**, out of 156 scheduled fault cases per model, while using fewer tokens on average. The choice mattered even after a task had partly succeeded. In a separate travel experiment, restarting after a file fault resent an already-delivered itinerary in **95 of 97 runs**. Replaying only the dependent steps sent no duplicates.
+
+[Final report (PDF)](docs/recovery-study/report.pdf) · [Phase 1 report (PDF)](docs/phase1_report.pdf)
 
 ## Workflows
 
@@ -60,7 +62,7 @@ uv run agentrec mechanism run --suite mechanism --seeds 1 --out runs/
 uv run agentrec mechanism summary runs/mechanism-dev-source_check
 ```
 
-For live experiments, the runner guide gives the exact code and dataset revisions, model settings, seed schedules, and commands for each workload. Set the endpoint and key in your environment. Coding also requires Docker. The original Qwen booking experiment uses a local llama.cpp server. [Live experiment commands](artifacts/three-seed/runners/README.md) · [Phase 1 coding setup](evals/README.md) · [Booking and graph experiments](evals/travel-and-external.md)
+For live experiments, the runner guide gives the exact code and dataset revisions, model settings, seed schedules, and commands for each workload. Set the endpoint and key in your environment. Coding also requires Docker. The original Qwen booking experiment uses a local llama.cpp server. [Saved results and logs](artifacts/three-seed/README.md) · [Live experiment commands](artifacts/three-seed/runners/README.md) · [Phase 1 coding setup](evals/README.md) · [Booking and graph experiments](evals/travel-and-external.md)
 
 ## Results and logs
 
