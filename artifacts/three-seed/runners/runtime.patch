@@ -1,0 +1,47 @@
+diff --git a/src/agentrec/monitor_runtime.py b/src/agentrec/monitor_runtime.py
+index 6984af2..f727264 100644
+--- a/src/agentrec/monitor_runtime.py
++++ b/src/agentrec/monitor_runtime.py
+@@ -1282,6 +1282,22 @@ class MonitorRuntime:
+                         self.obligations[claim_id].handled = True
+                         self.claim_rounds[claim_id] = self.claim_rounds.get(claim_id, 0) + 1
+                     self.record("recovery_round", self.recovery_id, {"claims": list(view.claims), "plan": view.version})
++                    if not self.config.rerun_on_rejection and screened:
++                        rejected = [ref for ref in view.roots if screened.get(ref.claim_id) is False]
++                        if rejected and view.budget > 1:
++                            # Spend this round and retry the checker-rejected proposals on the same evidence.
++                            # Keep other proposals cached. No graph revision or producer attempt is opened.
++                            self.corrections_used += 1
++                            self.proposals_rejected += 1
++                            self.record("correction_rejected", self.recovery_id, {"claims": [ref.claim_id for ref in rejected]})
++                            self.record("retry_correction_without_replay", self.recovery_id, {"budget_left": view.budget - 1})
++                            for ref in rejected:
++                                self.proposal_cache.pop((ref.claim_id, ref.version), None)
++                            for claim_id in view.claims:
++                                self.obligations[claim_id].handled = False
++                            continue
++                        if rejected:
++                            decision = RecoveryDecision((), None, False, True, True)
+                     handled = self._finish_recovery_locked(decision, [])
+                 accepted = True
+                 if handled.followup is not None:
+diff --git a/src/agentrec/policies.py b/src/agentrec/policies.py
+index 804fade..d8151a1 100644
+--- a/src/agentrec/policies.py
++++ b/src/agentrec/policies.py
+@@ -53,6 +53,7 @@ class PolicyConfig:
+     name: str
+     recovery: str
+     correction: bool = False
++    rerun_on_rejection: bool = True
+     invalidation: bool = True
+     fencing: bool = True
+     cancellation: bool = True
+@@ -191,6 +192,7 @@ ABLATIONS = (
+ )
+ 
+ ALL = {config.name: config for config in (*CORE, *EXTENDED, *ABLATIONS)}
++ALL["online_no_fallback"] = ALL["online"].with_(name="online_no_fallback", rerun_on_rejection=False)
+ CORE_NAMES = tuple(config.name for config in CORE)
+ EXTENDED_NAMES = tuple(config.name for config in EXTENDED)
+ ABLATION_NAMES = tuple(config.name for config in ABLATIONS)
